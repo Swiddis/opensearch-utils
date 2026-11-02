@@ -9,7 +9,8 @@ use clap::Parser;
 use colored::{ColoredString, Colorize};
 use flate2::read::GzDecoder;
 use glob::{Paths, glob};
-use itertools::merge;
+use itertools::{Itertools, merge};
+use rand::{rng, seq::SliceRandom};
 use mimalloc::MiMalloc;
 use regex::Regex;
 use serde::Serialize;
@@ -18,8 +19,9 @@ use zstd::Decoder as ZstdDecoder;
 #[global_allocator]
 static GLOBAL: MiMalloc = MiMalloc;
 
-/// Max log lines to buffer in-memory per channel. 4k capacity ~ 1M memory per file.
-const CHAN_CAPACITY: usize = 4096;
+// alloc channel capacity such that each one takes ~2MB of memory
+const EST_LINE_PER_MB: f64 = 10430000.0 / (2.18 * 1024.0); // one empirical log sample of 2.18 GB
+const CHAN_CAPACITY: usize = (2.0 * EST_LINE_PER_MB).round() as usize;
 
 type LogReceiver = std::sync::mpsc::IntoIter<String>;
 
@@ -413,24 +415,54 @@ fn spawn_merge<'s>(
     rx.into_iter()
 }
 
-/// Merge all the provided receivers into one merged iterator. Equivalent to itertools::kmerge, but
-/// parallelizes all the merges.
+fn spawn_kmerge<'s>(
+    receivers: Vec<LogReceiver>,
+    scope: &'s thread::Scope<'s, '_>,
+) -> LogReceiver {
+    let (tx, rx) = sync_channel(CHAN_CAPACITY);
+    scope.spawn(move || {
+        for s in receivers.into_iter().kmerge() {
+            if tx.send(s).is_err() {
+                return;
+            }
+        }
+    });
+    rx.into_iter()
+}
+
+/// Merge all the provided receivers into one merged iterator. Uses a two-tier approach: split work
+/// across CPU-count pools doing sequential kmerge, then tournament-merge the pool outputs.
 fn merge_receivers<'s>(
     mut recs: Vec<LogReceiver>,
     scope: &'s thread::Scope<'s, '_>,
 ) -> LogReceiver {
     if recs.is_empty() {
-        let (_, rx) = sync_channel(0); // empty iterator as tx is instantly dropped
+        let (_, rx) = sync_channel(0);
         return rx.into_iter();
     }
 
-    while recs.len() > 1 {
-        let left = recs.pop().unwrap();
-        let right = recs.pop().unwrap();
-        recs.insert(0, spawn_merge(left, right, scope));
+    let n_cpus = thread::available_parallelism().map(|n| n.get()).unwrap_or(8);
+
+    // Shuffle to avoid time-clustered files starving one thread
+    recs.shuffle(&mut rng());
+
+    // Pool into n_cpus sequential kmerge threads
+    let chunk_size = recs.len().div_ceil(n_cpus);
+    let mut pool_outputs: Vec<LogReceiver> = recs
+        .into_iter()
+        .chunks(chunk_size)
+        .into_iter()
+        .map(|chunk| spawn_kmerge(chunk.collect(), scope))
+        .collect();
+
+    // Tournament merge the pool outputs
+    while pool_outputs.len() > 1 {
+        let left = pool_outputs.pop().unwrap();
+        let right = pool_outputs.pop().unwrap();
+        pool_outputs.insert(0, spawn_merge(left, right, scope));
     }
 
-    recs.pop().unwrap()
+    pool_outputs.pop().unwrap()
 }
 
 /// Expand tilde (~) to home directory path
