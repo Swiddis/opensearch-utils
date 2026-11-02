@@ -10,12 +10,16 @@ use colored::{ColoredString, Colorize};
 use flate2::read::GzDecoder;
 use glob::{Paths, glob};
 use itertools::merge;
+use mimalloc::MiMalloc;
 use regex::Regex;
 use serde::Serialize;
 use zstd::Decoder as ZstdDecoder;
 
-/// Max log lines to buffer in-memory per channel. 2k capacity ~ 1M memory per file.
-const CHAN_CAPACITY: usize = 2048;
+#[global_allocator]
+static GLOBAL: MiMalloc = MiMalloc;
+
+/// Max log lines to buffer in-memory per channel. 4k capacity ~ 1M memory per file.
+const CHAN_CAPACITY: usize = 4096;
 
 type LogReceiver = std::sync::mpsc::IntoIter<String>;
 
