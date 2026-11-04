@@ -19,8 +19,7 @@ use zstd::Decoder as ZstdDecoder;
 #[global_allocator]
 static GLOBAL: MiMalloc = MiMalloc;
 
-// empirically measured that logs take ~2.5 MB of memory per channel
-const CHAN_CAPACITY: usize = 10000;
+const CHAN_CAPACITY: usize = 2048;
 
 type LogReceiver = std::sync::mpsc::IntoIter<String>;
 
