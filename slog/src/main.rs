@@ -19,9 +19,8 @@ use zstd::Decoder as ZstdDecoder;
 #[global_allocator]
 static GLOBAL: MiMalloc = MiMalloc;
 
-// alloc channel capacity such that each one takes ~2MB of memory
-const EST_LINE_PER_MB: f64 = 10430000.0 / (2.18 * 1024.0); // one empirical log sample of 2.18 GB
-const CHAN_CAPACITY: usize = (2.0 * EST_LINE_PER_MB).round() as usize;
+// empirically measured that logs take ~2.5 MB of memory per channel
+const CHAN_CAPACITY: usize = 10000;
 
 type LogReceiver = std::sync::mpsc::IntoIter<String>;
 
