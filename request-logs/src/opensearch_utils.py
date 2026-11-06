@@ -1,15 +1,29 @@
 """OpenSearch connection and index management utilities."""
 
-from typing import Dict, Any
+from typing import Dict, Any, Optional, Tuple
 from opensearchpy import OpenSearch
 
 overwrite_all = False
 
 
-def create_client(host: str = "localhost", port: int = 9200) -> OpenSearch:
-    """Create OpenSearch client with standard configuration."""
+def create_client(
+    host: str = "localhost",
+    port: int = 9200,
+    http_auth: Optional[Tuple[str, str]] = None,
+    use_ssl: bool = False,
+) -> OpenSearch:
+    """Create OpenSearch client with standard configuration.
+
+    http_auth: (username, password) tuple for basic auth against a secured
+    cluster, or None for an unauthenticated cluster. use_ssl toggles https;
+    the secured dev cluster runs plain HTTP (ssl.http.enabled=false), so the
+    default is False even with auth.
+    """
     return OpenSearch(
         hosts=[{"host": host, "port": port}],
+        http_auth=http_auth,
+        use_ssl=use_ssl,
+        verify_certs=False,
         http_compress=False,
         ssl_assert_hostname=False,
         ssl_show_warn=False,

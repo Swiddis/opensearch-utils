@@ -36,6 +36,9 @@ def generate_and_index_logs(
     lookup_index: str = "",
     backfill_minutes: int = 0,
     single_index: bool = False,
+    http_auth: tuple = None,
+    use_ssl: bool = False,
+    seed_dir: str = None,
 ):
     """Generate and index dimensional logs at specified rate."""
     if single_index:
@@ -51,11 +54,11 @@ def generate_and_index_logs(
         min_rate = rate_per_second
         max_rate = rate_per_second
 
-    client = create_client(host, port)
+    client = create_client(host, port, http_auth=http_auth, use_ssl=use_ssl)
 
     print("Initializing dimensions...")
     dim_mgr = DimensionManager(grow=grow)
-    dim_mgr.initialize_pool(hosts=300, endpoints=3000, clients=30000)
+    dim_mgr.initialize_pool(hosts=300, endpoints=3000, clients=30000, seed_dir=seed_dir)
 
     print(f"\nCreating index '{index_name}'...")
     create_fact_index(client, index_name)
@@ -273,8 +276,10 @@ def _generate_realtime_logs(
                 if export_lookup and grow:
                     print(f"  Updating dimension indices...")
                     export_dimensions_to_opensearch(client, dimensions, index_prefix=lookup_index)
-
-                next_dimension_export = current_time + dimension_export_interval
+                if grow:
+                    next_dimension_export = current_time + dimension_export_interval
+                else:
+                    next_dimension_export = None
 
             if sleep_time > 0:
                 time.sleep(sleep_time)
@@ -407,8 +412,41 @@ def main():
         action="store_true",
         help="Embed all dimension data directly in fact records instead of using foreign keys (faster queries, no joins needed)",
     )
+    parser.add_argument(
+        "--username",
+        default=None,
+        help="Basic-auth username for a secured cluster (default: none/unauthenticated)",
+    )
+    parser.add_argument(
+        "--password",
+        default=None,
+        help="Basic-auth password for a secured cluster (required if --username is set)",
+    )
+    parser.add_argument(
+        "--use-ssl",
+        action="store_true",
+        help="Connect over https (default: http; the secured dev cluster runs plain HTTP)",
+    )
+    parser.add_argument(
+        "--dimension-seed-dir",
+        default=None,
+        help="When NOT growing dimensions, load constant host/endpoint/client/date pools "
+             "from the dim_*.csv files in this dir for reproducible generation reusable "
+             "from test clients (default: --dimension-dir if it holds the CSVs)",
+    )
 
     args = parser.parse_args()
+
+    if args.username and not args.password:
+        parser.error("--password is required when --username is given")
+    http_auth = (args.username, args.password) if args.username else None
+
+    # When growing dimensions, seeding is meaningless (new values appear at
+    # runtime). When static (grow=False), default the seed dir to the dimension
+    # output dir so the committed CSVs are reused unless told otherwise.
+    seed_dir = None
+    if not args.grow_dimensions:
+        seed_dir = args.dimension_seed_dir or args.dimension_dir
 
     try:
         generate_and_index_logs(
@@ -430,6 +468,9 @@ def main():
             lookup_index=args.lookup_index,
             backfill_minutes=args.backfill_minutes,
             single_index=args.single_index,
+            http_auth=http_auth,
+            use_ssl=args.use_ssl,
+            seed_dir=seed_dir,
         )
     except Exception as e:
         print(f"Error: {e}", file=sys.stderr)

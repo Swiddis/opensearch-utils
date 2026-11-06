@@ -3,12 +3,51 @@ Dimension tables for Kimball-style dimensional modeling.
 Manages dimension data with realistic reuse patterns.
 """
 
-from dataclasses import dataclass, asdict
+import csv
+import os
+import types
+from dataclasses import dataclass, asdict, fields
 from datetime import datetime, date, time, timedelta, timezone
-from typing import List, Dict, Any, Optional
+from typing import List, Dict, Any, Optional, Union, get_origin
 import random
 import uuid
 from faker import Faker
+
+
+def _coerce(dc_cls, row: Dict[str, str]):
+    """Coerce a CSV string row into a dataclass instance.
+
+    CSVs store everything as strings; map back to each field's declared type.
+    Empty strings on optional (str | None) fields become None. Only bool/int/
+    float and the str|None fields need coercion -- everything else is str.
+    """
+    kwargs = {}
+    for f in fields(dc_cls):
+        raw = row.get(f.name, "")
+        ftype = f.type
+        if ftype is bool:
+            kwargs[f.name] = raw == "True"
+        elif ftype is int:
+            kwargs[f.name] = int(raw)
+        elif ftype is float:
+            kwargs[f.name] = float(raw)
+        else:
+            # str, or an optional (str | None) field: "" means None.
+            is_optional = type(ftype) is types.UnionType or get_origin(ftype) is Union
+            if raw == "" and is_optional:
+                kwargs[f.name] = None
+            else:
+                kwargs[f.name] = raw
+    return dc_cls(**kwargs)
+
+
+def _load_csv(path: str, dc_cls) -> List[Any]:
+    """Load a dimension CSV into a list of dataclass instances."""
+    rows = []
+    with open(path, newline="", encoding="utf-8") as fh:
+        for row in csv.DictReader(fh):
+            rows.append(_coerce(dc_cls, row))
+    return rows
 
 
 @dataclass
@@ -452,8 +491,55 @@ class DimensionManager:
             return self.create_client()
         return random.choice(self.clients)
 
-    def initialize_pool(self, hosts: int = 20, endpoints: int = 30, clients: int = 100):
-        """Pre-populate dimension pools for realistic reuse"""
+    def load_from_csv(self, seed_dir: str) -> bool:
+        """Load host/endpoint/client/date pools from constant CSVs.
+
+        Returns True if the growing dimensions were seeded from CSV, False if
+        the expected files were absent (caller should fall back to random
+        generation). http_status and time_of_day are deterministic static
+        dimensions already built in __init__, so they are not loaded here.
+        """
+        expected = {
+            "dim_host.csv": (DimHost, "hosts"),
+            "dim_endpoint.csv": (DimEndpoint, "endpoints"),
+            "dim_client.csv": (DimClient, "clients"),
+        }
+        if not all(os.path.exists(os.path.join(seed_dir, fn)) for fn in expected):
+            return False
+
+        self.hosts = _load_csv(os.path.join(seed_dir, "dim_host.csv"), DimHost)
+        self.endpoints = _load_csv(os.path.join(seed_dir, "dim_endpoint.csv"), DimEndpoint)
+        self.clients = _load_csv(os.path.join(seed_dir, "dim_client.csv"), DimClient)
+
+        # Dates are optional in the seed set; load if present so date_keys are
+        # stable too, otherwise they are created lazily per-timestamp as before.
+        date_path = os.path.join(seed_dir, "dim_date.csv")
+        if os.path.exists(date_path):
+            for d in _load_csv(date_path, DimDate):
+                self.dates[int(datetime.strptime(d.full_date, "%Y-%m-%d").strftime("%Y%m%d"))] = d
+
+        print(f"  Seeded dimensions from {seed_dir}: "
+              f"{len(self.hosts)} hosts, {len(self.endpoints)} endpoints, "
+              f"{len(self.clients)} clients, {len(self.dates)} dates")
+        return True
+
+    def initialize_pool(
+        self,
+        hosts: int = 20,
+        endpoints: int = 30,
+        clients: int = 100,
+        seed_dir: Optional[str] = None,
+    ):
+        """Pre-populate dimension pools for realistic reuse.
+
+        When grow=False and seed_dir holds the constant dimension CSVs, load
+        the pools from those files so host/endpoint/client keys are identical
+        across runs (reusable from test-client fixtures). Otherwise generate a
+        fresh random pool as before.
+        """
+        if not self.grow and seed_dir and self.load_from_csv(seed_dir):
+            return
+
         print(f"Initializing dimension pools...")
         print(f"  Creating {hosts} hosts...")
         for i in range(hosts):
