@@ -8,7 +8,7 @@ use std::thread;
 use clap::Parser;
 use colored::{ColoredString, Colorize};
 use flate2::read::GzDecoder;
-use glob::{Paths, glob};
+use glob::glob;
 use itertools::{Itertools, merge};
 use rand::{rng, seq::SliceRandom};
 use mimalloc::MiMalloc;
@@ -19,7 +19,7 @@ use zstd::Decoder as ZstdDecoder;
 #[global_allocator]
 static GLOBAL: MiMalloc = MiMalloc;
 
-const CHAN_CAPACITY: usize = 2048;
+const CHAN_CAPACITY: usize = 8192;
 
 type LogReceiver = std::sync::mpsc::IntoIter<String>;
 
@@ -43,7 +43,7 @@ struct Args {
 struct LogEntry {
     #[serde(rename = "@timestamp")]
     timestamp: String,
-    log_type: String,
+    log_type: &'static str,
     severity: String,
     class: String,
     node_id: String,
@@ -121,31 +121,17 @@ impl LogParser {
             Some(request_parameters.to_string())
         };
 
-        // The body is everything after the matched portion (may span multiple lines)
-        let match_end = caps.get(0)?.end();
-        let body = if match_end < log_line.len() {
-            &log_line[match_end..]
-        } else {
-            ""
-        };
+        // Body starts where the request method starts (after headers)
+        let body_start = caps.name("request_method")?.start();
+        let body = &log_line[body_start..];
 
         Some(LogEntry {
             timestamp: caps.name("timestamp")?.as_str().to_string(),
-            log_type: "http".to_string(),
+            log_type: "http",
             severity: caps.name("severity")?.as_str().trim().to_string(),
             class: caps.name("class")?.as_str().trim().to_string(),
             node_id: caps.name("node_id")?.as_str().trim().to_string(),
-            body: format!(
-                "{} {} {} {} {} {} {}{}",
-                caps.name("request_method")?.as_str(),
-                caps.name("request_url")?.as_str(),
-                request_parameters.as_deref().unwrap_or("-"),
-                response_status_code,
-                response_status_text,
-                caps.name("response_bytes")?.as_str(),
-                caps.name("response_latency_ms")?.as_str(),
-                body
-            ),
+            body: body.to_string(),
             request_method: Some(caps.name("request_method")?.as_str().to_string()),
             request_url: Some(caps.name("request_url")?.as_str().to_string()),
             request_parameters,
@@ -184,7 +170,7 @@ impl LogParser {
 
         Some(LogEntry {
             timestamp: caps.name("timestamp")?.as_str().to_string(),
-            log_type: "exception".to_string(),
+            log_type: "exception",
             severity: caps.name("severity")?.as_str().trim().to_string(),
             class: caps.name("class")?.as_str().trim().to_string(),
             node_id: caps.name("node_id")?.as_str().trim().to_string(),
@@ -215,7 +201,7 @@ impl LogParser {
 
         Some(LogEntry {
             timestamp: caps.name("timestamp")?.as_str().to_string(),
-            log_type: "generic".to_string(),
+            log_type: "generic",
             severity: caps.name("severity")?.as_str().trim().to_string(),
             class: caps.name("class")?.as_str().trim().to_string(),
             node_id: caps.name("node_id")?.as_str().trim().to_string(),
@@ -380,23 +366,6 @@ fn scan_log_lines<'s>(
     rx.into_iter()
 }
 
-fn collect_receivers<'s>(
-    paths: Paths,
-    scope: &'s thread::Scope<'s, '_>,
-    parser: &'s LogParser,
-    json_mode: bool,
-) -> Vec<LogReceiver> {
-    paths
-        .filter_map(|res| match res {
-            Ok(file) => Some(scan_log_lines(file.to_path_buf(), scope, parser, json_mode)),
-            Err(err) => {
-                eprintln!("Unable to load path: {err}");
-                None
-            }
-        })
-        .collect()
-}
-
 fn spawn_merge<'s>(
     left: LogReceiver,
     right: LogReceiver,
@@ -473,6 +442,44 @@ fn expand_tilde(pattern: &str) -> String {
     pattern.to_string()
 }
 
+fn process_single_file_json(path: &Path, parser: &LogParser) {
+    let reader = match open_file_reader(path) {
+        Ok(r) => r,
+        Err(e) => {
+            eprintln!("Unable to open {}: {e}", path.display());
+            return;
+        }
+    };
+
+    let mut stdout = BufWriter::new(std::io::stdout());
+    let mut buf = String::new();
+
+    for line in reader.lines().map_while(Result::ok) {
+        if is_log_line_start(&line) {
+            if !buf.is_empty() {
+                if let Some(entry) = parser.parse(&buf) {
+                    if let Ok(json) = serde_json::to_string(&entry) {
+                        let _ = writeln!(stdout, "{json}");
+                    }
+                }
+                buf.clear();
+            }
+        }
+        if !buf.is_empty() {
+            buf.push('\n');
+        }
+        buf.push_str(&line);
+    }
+
+    if !buf.is_empty() {
+        if let Some(entry) = parser.parse(&buf) {
+            if let Ok(json) = serde_json::to_string(&entry) {
+                let _ = writeln!(stdout, "{json}");
+            }
+        }
+    }
+}
+
 fn main() {
     let args = Args::parse();
 
@@ -481,12 +488,30 @@ fn main() {
 
     let parser = LogParser::new();
 
+    // ponytail: single-file json fast path skips channels/threads/merging
+    if args.json && args.patterns.len() == 1 {
+        let expanded = expand_tilde(&args.patterns[0]);
+        if let Ok(mut paths) = glob(&expanded) {
+            if let Some(Ok(file)) = paths.next() {
+                if paths.next().is_none() {
+                    process_single_file_json(&file, &parser);
+                    return;
+                }
+            }
+        }
+    }
+
     thread::scope(|s| {
         let mut receivers = Vec::new();
         for pattern in &args.patterns {
             let expanded = expand_tilde(pattern);
             if let Ok(paths) = glob(&expanded) {
-                receivers.extend(collect_receivers(paths, s, &parser, args.json));
+                for path_result in paths {
+                    match path_result {
+                        Ok(file) => receivers.push(scan_log_lines(file, s, &parser, args.json)),
+                        Err(err) => eprintln!("Unable to load path: {err}"),
+                    }
+                }
             }
         }
 
