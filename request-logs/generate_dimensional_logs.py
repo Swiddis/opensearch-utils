@@ -219,6 +219,7 @@ def _generate_realtime_logs(
 
     start_time = time.time()
     next_report = start_time + 5
+    next_cleanup = start_time + 1800
     next_dimension_export = start_time + dimension_export_interval if export_dimensions else None
 
     target_total = rate_per_second * duration_seconds if duration_seconds else None
@@ -267,6 +268,19 @@ def _generate_realtime_logs(
                     else:
                         print(f"  Indexed {total_indexed}/{target_total} logs ({actual_rate:.1f} logs/sec)")
                 next_report = current_time + 5
+
+            if current_time >= next_cleanup:
+                # ponytail: server-side task, fire and forget
+                try:
+                    client.delete_by_query(
+                        index=index_name,
+                        body={"query": {"range": {"request_timestamp": {"lt": "now-48h"}}}},
+                        params={"wait_for_completion": "false", "conflicts": "proceed"},
+                    )
+                    print("  Started cleanup of logs older than 48h")
+                except Exception as e:
+                    print(f"  Cleanup failed: {e}")
+                next_cleanup = current_time + 1800
 
             if next_dimension_export is not None and current_time >= next_dimension_export:
                 print(f"  Exporting dimensions to {dimension_output_dir}...")
