@@ -1,0 +1,3 @@
+[[sig]]
+args = ["any"]
+returns = "bigint"

@@ -1,0 +1,3 @@
+[[sig]]
+args = ["numeric", "numeric"]
+returns = "double"

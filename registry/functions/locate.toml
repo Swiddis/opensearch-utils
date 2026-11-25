@@ -1,0 +1,22 @@
+[[sig]]
+args = ["string", "string"]
+returns = "int"
+[[sig]]
+args = ["string", "string", "integral"]
+returns = "int"
+[[sig]]
+args = ["integral", "string"]
+returns = "int"
+bug = "5xx"
+note = "codegen: NoSuchMethod SqlFunctions.position(int,String) (unfiled; cf #5965)"
+repro = "source=ppl_hegel | eval x = locate(1, k) | fields x"
+[[sig]]
+args = ["any", "any"]
+returns = "int"
+bug = "5xx"
+note = "any non-(string,string[,int]) args reach codegen: NoSuchMethod SqlFunctions.position(...) (unfiled)"
+[[sig]]
+args = ["any", "any", "any"]
+returns = "int"
+bug = "5xx"
+note = "any non-(string,string[,int]) args reach codegen: NoSuchMethod SqlFunctions.position(...) (unfiled)"

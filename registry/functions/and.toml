@@ -1,0 +1,15 @@
+template = "({0} and {1})"
+[[sig]]
+args = ["boolean", "boolean"]
+returns = "boolean"
+[[sig]]
+args = ["boolean", "int"]
+returns = "boolean"
+bug = "5xx"
+note = "`b and i`: codegen 'Not a boolean expression'; `true and i` instead folds to i and returns 200 typed int (unfiled)"
+repro = "source=ppl_hegel | eval x = b and i | fields x"
+[[sig]]
+args = ["any", "any"]
+returns = "boolean"
+bug = "5xx"
+note = "non-boolean args: codegen error / ClassCastException, or constant-folds to 200 (unfiled)"

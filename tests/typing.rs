@@ -1,0 +1,246 @@
+//! Property: for any generated pipeline, the engine's outcome class (200 + schema / 4xx / 5xx)
+//! matches what the registry-driven spec predicts. Known bugs are classified, never skipped.
+//!
+//! PPL_SURVEY=<file>: don't stop at the first failure; append every failure to <file> instead.
+
+use hegel::TestCase;
+use hegel::generators::{self as gs, Collection};
+use ppl_hegel::ppl::{self, Obs};
+use ppl_hegel::{Cmd, Expr, Facts, Pipeline, Registry, Schema, Sig, Ty, check, step};
+use std::{io::Write, sync::OnceLock};
+
+fn registry() -> &'static Registry {
+    static R: OnceLock<Registry> = OnceLock::new();
+    R.get_or_init(|| {
+        ppl::create_fixture();
+        Registry::default_root()
+    })
+}
+
+// ---------- generation (biased toward well-typed; the spec decides independently) ----------
+
+fn pick<T: Clone + Send + Sync>(tc: &TestCase, xs: &[T]) -> T {
+    tc.draw_silent(gs::sampled_from(xs))
+}
+
+fn chance(tc: &TestCase, p: f64) -> bool {
+    tc.draw_silent(gs::weighted_booleans(p))
+}
+
+fn literal(tc: &TestCase, t: Ty) -> Option<Expr> {
+    Some(match t {
+        Ty::Int => Expr::Int(tc.draw_silent(gs::integers::<i64>().min_value(0).max_value(20))),
+        Ty::Double => Expr::Double(format!("{}.5", tc.draw_silent(gs::integers::<u8>().max_value(20)))),
+        Ty::Str => Expr::Str(pick(tc, &["", "a", "x", "complete", " ms"]).to_string()),
+        Ty::Bool => Expr::Bool(chance(tc, 0.5)),
+        Ty::Bigint | Ty::Ts => return None, // no literal syntax yields these types
+    })
+}
+
+fn leaf(tc: &TestCase, env: &Schema, want: Option<Ty>) -> Expr {
+    let want = want.unwrap_or_else(|| pick(tc, &Ty::ALL));
+    let mut opts: Vec<Expr> =
+        env.cols.iter().filter(|(_, t)| *t == want).map(|(n, _)| Expr::Field(n.clone())).collect();
+    opts.extend(literal(tc, want));
+    if opts.is_empty() {
+        // Nothing of the wanted type here: fall back to any field (likely ill-typed — fine).
+        opts = env.cols.iter().map(|(n, _)| Expr::Field(n.clone())).collect();
+    }
+    pick(tc, &opts)
+}
+
+fn arg_types(tc: &TestCase, sig: &Sig, want: Option<Ty>) -> Vec<Ty> {
+    sig.args
+        .iter()
+        .enumerate()
+        .map(|(i, class)| match want {
+            Some(w) if i == 0 && sig.returns == "arg0" => w,
+            _ => pick(tc, &Ty::ALL.into_iter().filter(|t| t.in_class(class)).collect::<Vec<_>>()),
+        })
+        .collect()
+}
+
+fn expr(tc: &TestCase, reg: &Registry, env: &Schema, want: Option<Ty>, depth: u32) -> Expr {
+    // Occasionally ignore the wanted type to explore ill-typed space.
+    let want = if chance(tc, 0.05) { None } else { want };
+    if depth > 0 && chance(tc, 0.6) {
+        let cands: Vec<(&str, &Sig)> = reg
+            .functions
+            .values()
+            .flat_map(|f| f.sig.iter().map(move |s| (f.name.as_str(), s)))
+            .filter(|(_, s)| match want {
+                None => true,
+                Some(w) if s.returns == "arg0" => s.args.first().is_some_and(|c| w.in_class(c)),
+                Some(w) => Ty::parse(&s.returns) == Some(w),
+            })
+            .collect();
+        if !cands.is_empty() {
+            let (name, sig) = cands[tc.draw_silent(gs::integers::<usize>().max_value(cands.len() - 1))];
+            let args = arg_types(tc, sig, want).into_iter().map(|t| expr(tc, reg, env, Some(t), depth - 1)).collect();
+            return Expr::Call(name.to_string(), args);
+        }
+    }
+    leaf(tc, env, want)
+}
+
+/// Distinct column names (duplicates like `fields k, k` are an open spec question; not generated).
+fn names(tc: &TestCase, env: &Schema, min: usize, max: usize) -> Vec<String> {
+    let mut out: Vec<String> = vec![];
+    for (n, _) in tc.draw_silent(gs::samples(&env.cols).min_size(min).max_size(max)) {
+        if !out.contains(&n) {
+            out.push(n);
+        }
+    }
+    out
+}
+
+fn field(tc: &TestCase, env: &Schema, class: &str) -> Option<String> {
+    let fs: Vec<String> = env.cols.iter().filter(|(_, t)| t.in_class(class)).map(|(n, _)| n.clone()).collect();
+    (!fs.is_empty()).then(|| pick(tc, &fs))
+}
+
+fn command(tc: &TestCase, reg: &Registry, env: &Schema, fresh: &mut u32) -> Cmd {
+    let mut name = |p: &str| {
+        *fresh += 1;
+        format!("{p}{fresh}")
+    };
+    let depth = tc.draw_silent(gs::integers::<u32>().max_value(3));
+    match tc.draw_silent(gs::integers::<u8>().max_value(4)) {
+        0 => Cmd::Eval({
+            let mut asg = vec![];
+            let mut env = env.clone();
+            let mut c = Collection::new(tc, 1, Some(2));
+            while c.more() {
+                let n = if chance(tc, 0.2) { pick(tc, &env.cols).0 } else { name("e") };
+                let want = if chance(tc, 0.8) { Some(pick(tc, &Ty::ALL)) } else { None };
+                let e = expr(tc, reg, &env, want, depth);
+                // Keep the local env current so later assignments can reference earlier ones.
+                if let Ok(s) = step(&Cmd::Eval(vec![(n.clone(), e.clone())]), &env, reg, &mut Facts::default()) {
+                    env = s;
+                }
+                asg.push((n, e));
+            }
+            asg
+        }),
+        1 => Cmd::Where(expr(tc, reg, env, Some(Ty::Bool), depth.max(1))),
+        2 => {
+            let mut aggs = vec![];
+            let mut c = Collection::new(tc, 1, Some(2));
+            while c.more() {
+                let f = pick(tc, &reg.aggregations.values().collect::<Vec<_>>());
+                let sig = pick(tc, &f.sig);
+                let args = sig
+                    .args
+                    .iter()
+                    .map(|class| {
+                        let class = if chance(tc, 0.05) { "any" } else { class };
+                        Expr::Field(field(tc, env, class).unwrap_or_else(|| pick(tc, &env.cols).0))
+                    })
+                    .collect();
+                aggs.push((Expr::Call(f.name.clone(), args), name("a")));
+            }
+            let by = names(tc, env, 0, 2);
+            Cmd::Stats(aggs, by)
+        }
+        3 => Cmd::Sort(names(tc, env, 1, 2).into_iter().map(|n| (n, chance(tc, 0.7))).collect()),
+        _ => Cmd::Fields(names(tc, env, 1, env.cols.len())),
+    }
+}
+
+fn pipeline<'r>(tc: &TestCase, reg: &'r Registry) -> Pipeline<'r> {
+    let mut env = ppl::source_schema();
+    let mut cmds = vec![];
+    let mut fresh = 0;
+    let mut c = Collection::new(tc, 1, Some(5));
+    while c.more() {
+        let cmd = command(tc, reg, &env, &mut fresh);
+        let next = step(&cmd, &env, reg, &mut Facts::default());
+        cmds.push(cmd);
+        match next {
+            Ok(s) => env = s,
+            Err(_) => break, // the rest of the pipeline is untestable past a type error
+        }
+    }
+    Pipeline { index: ppl::INDEX.into(), cmds, reg }
+}
+
+// ---------- classification ----------
+
+/// Ok(bucket) = outcome is consistent with the spec + registry; Err = a finding.
+fn classify(spec: &Result<Schema, String>, facts: &Facts, obs: &Obs) -> Result<&'static str, String> {
+    // A known-5xx signature that didn't crash was usually pruned or constant-folded away, so it
+    // isn't evidence of a fix (`known_bugs_reproduce` covers that); classify the rest normally.
+    let good = facts.lenient.is_empty() && facts.crash.is_empty();
+    match (spec, obs) {
+        (_, Obs::Err { status: 500.., .. }) if !facts.crash.is_empty() => Ok("known-bug: 5xx"),
+        // 4xx is the intended fix direction for a known-5xx signature.
+        (_, Obs::Err { status: 400..=499, .. }) if !facts.crash.is_empty() => Ok("known-bug: rejected"),
+        (Err(_), Obs::Err { status: 400..=499, .. }) => Ok("ok: rejected"),
+        (Err(why), Obs::Err { status, kind, msg }) => {
+            Err(format!("BAD ERROR: {status} {kind} on ill-typed query (spec: {why}): {msg}"))
+        }
+        (Err(why), Obs::Ok(cols)) => Err(format!("BAD ERROR: 200 on ill-typed query (spec: {why}); got {cols:?}")),
+        (Ok(s), Obs::Ok(cols)) if s.matches(cols) => {
+            Ok(if good { "ok: typed" } else { "known-bug: lenient" })
+        }
+        (Ok(s), Obs::Ok(cols)) => Err(format!(
+            "{}: schema mismatch\n  spec: {:?} (ordered={})\n  got:  {cols:?}",
+            if good { "GOOD-CASE FAILURE" } else { "BUGGY-CASE FAILURE" },
+            s.cols.iter().map(|(n, t)| (n.as_str(), t.wire())).collect::<Vec<_>>(),
+            s.ordered
+        )),
+        (Ok(_), Obs::Err { status: 400..=499, .. }) if facts.may_fail => Ok("ok: runtime 4xx (may_fail)"),
+        (Ok(_), Obs::Err { status, kind, msg }) => Err(format!(
+            "{}: {status} {kind}: {msg}",
+            match (*status >= 500, good) {
+                (true, true) => "GOOD-CASE FAILURE (5xx)",
+                (true, false) => "BUGGY-CASE FAILURE (5xx)",
+                (false, true) => "GOOD-CASE FAILURE (wrongly rejected)",
+                (false, false) => "BUGGY-CASE FAILURE (rejected)",
+            }
+        )),
+    }
+}
+
+/// Every registry bug with a `repro` still behaves as recorded. A failure here means the bug was
+/// fixed (or changed shape): update the registry entry.
+#[test]
+fn known_bugs_reproduce() {
+    let reg = registry();
+    let mut stale = vec![];
+    for f in reg.functions.values().chain(reg.aggregations.values()) {
+        for s in &f.sig {
+            let (Some(bug), Some(q)) = (&s.bug, &s.repro) else { continue };
+            let ok = match (bug.as_str(), ppl::run(q)) {
+                ("5xx", Obs::Err { status: 500.., .. }) => true,
+                ("lenient", Obs::Ok(_)) => true,
+                _ => false,
+            };
+            if !ok {
+                stale.push(format!("{}({}) [{bug}]: {q}", f.name, s.args.join(", ")));
+            }
+        }
+    }
+    assert!(stale.is_empty(), "STALE REGISTRY, promote these:\n{}", stale.join("\n"));
+}
+
+#[hegel::test]
+fn pipelines_match_spec(tc: TestCase) {
+    let reg = registry();
+    let p = pipeline(&tc, reg);
+    let q = p.to_string();
+    tc.note(&q);
+    let (spec, facts) = check(&p, &ppl::source_schema());
+    let obs = ppl::run(&q);
+    match classify(&spec, &facts, &obs) {
+        Ok(bucket) => tc.event(bucket),
+        Err(finding) => match std::env::var("PPL_SURVEY") {
+            Ok(path) => {
+                tc.event(finding.split(':').next().unwrap());
+                let mut f = std::fs::OpenOptions::new().create(true).append(true).open(path).unwrap();
+                writeln!(f, "{q}\n  {finding}\n").unwrap();
+            }
+            Err(_) => panic!("{finding}\nquery: {q}"),
+        },
+    }
+}

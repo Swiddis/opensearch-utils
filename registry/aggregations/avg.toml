@@ -1,0 +1,9 @@
+[[sig]]
+args = ["numeric"]
+returns = "double"
+[[sig]]
+args = ["string"]
+returns = "double"
+bug = "lenient"
+note = "avg over strings accepted (implicit cast); should be 4xx?"
+repro = "source=ppl_hegel | stats avg(k) as x"

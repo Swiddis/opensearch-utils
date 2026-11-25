@@ -1,0 +1,11 @@
+template = "cast({0} as long)"
+[[sig]]
+args = ["numeric"]
+returns = "bigint"
+[[sig]]
+args = ["boolean"]
+returns = "bigint"
+[[sig]]
+args = ["string"]
+returns = "bigint"
+may_fail = true

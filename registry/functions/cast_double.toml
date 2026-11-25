@@ -1,0 +1,14 @@
+template = "cast({0} as double)"
+[[sig]]
+args = ["numeric"]
+returns = "double"
+[[sig]]
+args = ["boolean"]
+returns = "double"
+bug = "5xx"
+note = "codegen: no applicable constructor for boolean (unfiled); int/long casts work"
+repro = "source=ppl_hegel | eval x = cast(b as double) | fields x"
+[[sig]]
+args = ["string"]
+returns = "double"
+may_fail = true

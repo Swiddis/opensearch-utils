@@ -1,0 +1,4 @@
+template = "cast({0} as string)"
+[[sig]]
+args = ["any"]
+returns = "string"

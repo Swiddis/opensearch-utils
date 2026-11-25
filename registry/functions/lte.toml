@@ -1,0 +1,44 @@
+template = "({0} <= {1})"
+[[sig]]
+args = ["numeric", "numeric"]
+returns = "boolean"
+[[sig]]
+args = ["string", "string"]
+returns = "boolean"
+[[sig]]
+args = ["timestamp", "timestamp"]
+returns = "boolean"
+[[sig]]
+args = ["timestamp", "string"]
+returns = "boolean"
+may_fail = true
+bug = "5xx"
+note = "unparseable timestamp string fails at runtime with 500 'background task failed' instead of 4xx (unfiled)"
+repro = "source=ppl_hegel | where ts <= 'x'"
+[[sig]]
+args = ["numeric", "string"]
+returns = "boolean"
+bug = "lenient"
+note = "implicit string->number coercion in comparison; decide if intended"
+may_fail = true
+repro = "source=ppl_hegel | where i <= k"
+[[sig]]
+args = ["string", "numeric"]
+returns = "boolean"
+bug = "lenient"
+note = "implicit string->number coercion in comparison; decide if intended"
+may_fail = true
+[[sig]]
+args = ["boolean", "string"]
+returns = "boolean"
+bug = "lenient"
+note = "boolean vs string comparison accepted; can 500 with ClassCastException in nested comparisons (unfiled)"
+repro = "source=ppl_hegel | where b <= t"
+[[sig]]
+args = ["string", "boolean"]
+returns = "boolean"
+bug = "lenient"
+note = "boolean vs string comparison accepted (unfiled)"
+[[sig]]
+args = ["boolean", "boolean"]
+returns = "boolean"

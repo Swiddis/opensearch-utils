@@ -1,0 +1,10 @@
+[[sig]]
+args = ["string", "integral"]
+returns = "string"
+[[sig]]
+args = ["string", "integral", "integral"]
+returns = "string"
+bug = "5xx"
+may_fail = true
+note = "negative length -> 500 CalciteException 'negative substring length not allowed' instead of 4xx/null (unfiled)"
+repro = "source=ppl_hegel | eval x = substring(k, 1, -1) | fields x"

@@ -1,0 +1,15 @@
+template = "(not {0})"
+[[sig]]
+args = ["boolean"]
+returns = "boolean"
+[[sig]]
+args = ["int"]
+returns = "boolean"
+bug = "5xx"
+note = "`not i`: codegen no applicable method for Integer (unfiled)"
+repro = "source=ppl_hegel | eval x = not i | fields x"
+[[sig]]
+args = ["any"]
+returns = "boolean"
+bug = "5xx"
+note = "non-boolean arg reaches codegen (unfiled)"

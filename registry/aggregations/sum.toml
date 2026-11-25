@@ -1,0 +1,12 @@
+[[sig]]
+args = ["integral"]
+returns = "bigint"
+[[sig]]
+args = ["double"]
+returns = "double"
+[[sig]]
+args = ["string"]
+returns = "double"
+bug = "lenient"
+note = "sum over strings accepted (implicit cast); should be 4xx?"
+repro = "source=ppl_hegel | stats sum(k) as x"
