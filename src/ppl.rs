@@ -7,7 +7,7 @@ pub const INDEX: &str = "ppl_hegel";
 
 /// e.g. `https://admin:admin@localhost:9200` for a security-enabled dev cluster.
 pub fn url() -> String {
-    std::env::var("PPL_URL").unwrap_or_else(|_| "http://localhost:9200".into())
+    std::env::var("PPL_URL").unwrap_or_else(|_| "http://localhost:9277".into()) // ./node.sh default
 }
 
 /// Accepts invalid certs: this only ever targets local dev clusters with self-signed certs.
@@ -31,7 +31,7 @@ pub const FIELDS: &[(&str, &str, Ty)] = &[
 ];
 
 pub fn source_schema() -> Schema {
-    Schema { cols: FIELDS.iter().map(|(n, _, t)| (n.to_string(), *t)).collect(), ordered: false }
+    Schema { cols: FIELDS.iter().map(|(n, _, t)| (n.to_string(), *t)).collect(), ordered: false, global_agg: false }
 }
 
 /// (Re)create the fixture index. Values include nulls, missing fields, zeros and negatives.
@@ -67,6 +67,32 @@ pub enum Obs {
     /// Column (name, wire type) pairs.
     Ok(Vec<(String, String)>),
     Err { status: u16, kind: String, msg: String },
+}
+
+impl Obs {
+    /// Outcome class: `200`, `4xx` or `5xx`.
+    pub fn class(&self) -> &'static str {
+        match self {
+            Obs::Ok(_) => "200",
+            Obs::Err { status: 500.., .. } => "5xx",
+            Obs::Err { .. } => "4xx",
+        }
+    }
+}
+
+/// Plugin commit for ledger rows: `PPL_COMMIT`, else `node/commit` written by `./node.sh plugin`.
+/// (`_cat/plugins` only exposes the version, not the commit.) Set PPL_COMMIT when pointing at
+/// any other cluster, or rows are skipped.
+pub fn commit() -> Option<String> {
+    std::env::var("PPL_COMMIT")
+        .ok()
+        .or_else(|| std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/node/commit")).ok())
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+}
+
+pub fn now() -> u64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs()
 }
 
 pub fn run(query: &str) -> Obs {

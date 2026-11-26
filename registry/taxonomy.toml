@@ -1,0 +1,90 @@
+# Shared vocabulary for registry/bugs/*.toml.
+#
+# kinds: what the deviation looks like from outside (severity 1 = worst).
+# families: root-cause classes; a family groups bugs that likely share one fix point.
+# See ~/notes/ppl-typing/2026-11-25-open-type-bug-taxonomy.md (F-numbers in comments).
+# Families come and go: add one when a new class shows up, and retire one by moving its bugs.
+
+[kinds.wrong-result]
+severity = 1
+description = "200 with wrong values or silently dropped data"
+
+[kinds.nondeterministic]
+severity = 1
+description = "result depends on JVM, node or ordering, not on the query and data"
+
+[kinds.server-error]
+severity = 2
+description = "5xx, whether the input was valid or should have been a 4xx"
+
+[kinds.wrong-type]
+severity = 3
+description = "200, but a column's type differs from the spec"
+
+[kinds.bad-error]
+severity = 4
+description = "right status class, but the error leaks internals (AssertionError, null code, plan dump)"
+
+[kinds.lenient]
+severity = 5
+description = "accepts input the spec rejects; may be intended (see triage)"
+
+[families.operand-checks]  # F1
+title = "Missing operand type checks"
+mechanism = "analysis accepts an argument type, then codegen/Janino/UDF throws"
+fix_point = "PPLFuncImpTable operand checkers (family/arity only)"
+
+[families.client-error-as-500]  # F2
+title = "Client error reported as 500"
+mechanism = "right message, but the exception class or shard-failure wrapping maps it to 5xx"
+fix_point = "SyncErrorReportRenderer.isClientError + unwrapping shard failures"
+
+[families.coercion]  # F3
+title = "Implicit coercion semantics"
+mechanism = "literal/field coercion undefined or inconsistent across operators"
+fix_point = "policy RFCs #4176, #4634, #4635, #4637"
+
+[families.mapping-merge]  # F4
+title = "Cross-index mapping merge"
+mechanism = "LatestRule = last-write-wins over a per-JVM-salted map"
+fix_point = "OpenSearchDescribeIndexRequest.getFieldTypes -> MergeRuleHelper"
+
+[families.pushdown-reduce-type]  # F5
+title = "Per-shard type survives pushdown reduce"
+mechanism = "shards key/sort by their own mapping; coordinator compares mismatched Java types"
+fix_point = "pushdown DSL generation"
+
+[families.lossy-decode]  # F6
+title = "Lossy value decode under the declared type"
+mechanism = "narrowing casts; parse failure -> null"
+fix_point = "OpenSearchExprValueFactory / OpenSearchJsonContent"
+
+[families.multi-value]  # F7
+title = "Multi-value fields treated as scalar"
+mechanism = "type says scalar, data is a list; pushed and in-engine semantics differ"
+fix_point = "array typing policy (#5333)"
+
+[families.nested-object]  # F8
+title = "Nested/object structure"
+mechanism = "wrong flattening, uncorrelated nested predicates, object values cast to string"
+
+[families.text-keyword]  # F9
+title = "text vs keyword / multi-fields"
+mechanism = "pushdown uses .keyword/exists, the engine uses _source"
+
+[families.special-types]  # F10
+title = "Special scalar types"
+mechanism = "type unsupported on some path (date_nanos, ip, geo_point, ...)"
+
+[families.null-semantics]  # F11
+title = "NULL / aggregate semantics by type"
+mechanism = "NULL vs 0, missing-value handling"
+
+[families.planner-invariants]  # F12
+title = "Planner row-type/naming invariants"
+mechanism = "field trimmer and rename bugs exposed by composed pipelines"
+fix_point = "CalciteRelNodeVisitor.projectPlusOverriding, OpenSearchRelFieldTrimmer"
+
+[families.overflow]  # F13
+title = "Numeric overflow"
+mechanism = "integer arithmetic wraps or throws"

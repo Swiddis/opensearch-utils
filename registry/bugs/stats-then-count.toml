@@ -1,0 +1,10 @@
+title = "Global stats followed by stats of only zero-arg aggregations: 500 Index -1 out of bounds"
+family = "planner-invariants"
+kind = "server-error"
+gh = [5984]
+notes = "Survives eval/fields in between; where/sort in between avoid it. Code site in step(Stats)."
+
+[[repro]]
+query = "source=ppl_hegel | stats count() as a | stats count() as c"
+[[repro]]
+query = "source=ppl_hegel | stats count() as a | eval z = 1 | stats count() as c"

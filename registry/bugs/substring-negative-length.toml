@@ -1,0 +1,8 @@
+title = "substring with negative length returns 500"
+family = "client-error-as-500"
+kind = "server-error"
+gh = [5988, 5773]
+notes = "Case B of #5773, which was closed by #5774 (that PR only fixed case A)."
+
+[[repro]]
+query = "source=ppl_hegel | eval x = substring(k, 1, -1) | fields x"

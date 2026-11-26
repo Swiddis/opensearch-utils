@@ -12,13 +12,10 @@ returns = "string"
 [[sig]]
 args = ["numeric", "string"]
 returns = "double"
-bug = "lenient"
-note = "implicit string->double coercion; decide if intended"
+bug = "implicit-string-to-double"
 may_fail = true
-repro = "source=ppl_hegel | eval x = (i + k) | fields x"
 [[sig]]
 args = ["string", "numeric"]
 returns = "double"
-bug = "lenient"
-note = "implicit string->double coercion; decide if intended"
+bug = "implicit-string-to-double"
 may_fail = true

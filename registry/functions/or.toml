@@ -5,11 +5,8 @@ returns = "boolean"
 [[sig]]
 args = ["boolean", "int"]
 returns = "boolean"
-bug = "5xx"
-note = "`where b or i`: codegen 'Not a boolean expression' (unfiled)"
-repro = "source=ppl_hegel | where b or i"
+bug = "logical-non-boolean"
 [[sig]]
 args = ["any", "any"]
 returns = "boolean"
-bug = "5xx"
-note = "non-boolean args: codegen error / ClassCastException, or constant-folds to 200 (unfiled)"
+bug = "logical-non-boolean"

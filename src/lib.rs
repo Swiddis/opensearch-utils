@@ -54,19 +54,12 @@ pub struct Sig {
     pub args: Vec<String>,
     /// Concrete type, or `arg0` (same type as the first argument).
     pub returns: String,
-    /// `lenient`: engine accepts this today but the spec says it should be a 4xx.
-    /// `5xx`: engine 500s today on this signature.
+    /// Id of a record in `registry/bugs/` describing how the engine deviates on this signature.
     #[serde(default)]
     pub bug: Option<String>,
-    #[serde(default)]
-    pub note: String,
     /// Data-dependent runtime 4xx is acceptable (e.g. casting arbitrary strings).
     #[serde(default)]
     pub may_fail: bool,
-    /// Minimal query exhibiting the bug; `known_bugs_reproduce` checks it still behaves as recorded,
-    /// so fixes get noticed and the registry entry promoted.
-    #[serde(default)]
-    pub repro: Option<String>,
 }
 
 impl Sig {
@@ -88,31 +81,154 @@ pub struct Func {
     pub sig: Vec<Sig>,
 }
 
+/// One known engine deviation (`registry/bugs/<id>.toml`). Sites (signatures, command rules)
+/// point here by id, so notes, issue links and repros live in exactly one place.
+#[derive(Deserialize, Clone, Debug)]
+pub struct Bug {
+    #[serde(skip)]
+    pub id: String,
+    pub title: String,
+    /// Key into `[families]` in `registry/taxonomy.toml`.
+    pub family: String,
+    /// Key into `[kinds]` in `registry/taxonomy.toml` (observable behaviour + severity).
+    pub kind: String,
+    /// GitHub issue numbers in opensearch-project/sql. Empty = not filed yet.
+    #[serde(default)]
+    pub gh: Vec<u32>,
+    /// `confirmed` (it's a bug) or `needs-decision` (intent unclear, e.g. leniency).
+    #[serde(default = "confirmed")]
+    pub triage: String,
+    #[serde(default)]
+    pub notes: String,
+    #[serde(default)]
+    pub repro: Vec<Repro>,
+}
+
+fn confirmed() -> String {
+    "confirmed".into()
+}
+
+#[derive(Deserialize, Clone, Debug)]
+pub struct Repro {
+    /// Runs against the fixture index (`ppl::INDEX`).
+    pub query: String,
+    /// Outcome class the bug shows today: `200`, `4xx` or `5xx`. Defaults from the kind.
+    #[serde(default)]
+    pub expect: Option<String>,
+}
+
+impl Bug {
+    pub fn expect(&self, r: &Repro) -> String {
+        r.expect.clone().unwrap_or_else(|| if self.kind == "lenient" { "200" } else { "5xx" }.into())
+    }
+}
+
+#[derive(Deserialize, Clone, Debug)]
+pub struct Kind {
+    /// 1 = most severe.
+    pub severity: u8,
+    pub description: String,
+}
+
+#[derive(Deserialize, Clone, Debug)]
+pub struct Family {
+    pub title: String,
+    pub mechanism: String,
+    #[serde(default)]
+    pub fix_point: String,
+}
+
+#[derive(Deserialize, Clone, Debug)]
+pub struct Taxonomy {
+    pub kinds: BTreeMap<String, Kind>,
+    pub families: BTreeMap<String, Family>,
+}
+
+/// Bug kinds the spec can model at a site; other kinds are repro-only for now.
+pub const SITE_KINDS: &[&str] = &["lenient", "server-error"];
+
+/// Bug sites that live in spec code rather than in a registry file: (bug id, where).
+pub const CODE_SITES: &[(&str, &str)] = &[
+    ("stats-then-count", "command stats: global stats (via eval/fields) then stats of only zero-arg aggs"),
+    ("logical-non-boolean", "command where: non-boolean condition"),
+];
+
+/// Commands the spec models (used by `report gaps`).
+pub const COMMANDS: &[&str] = &["where", "eval", "stats", "sort", "fields"];
+
 pub struct Registry {
     pub functions: BTreeMap<String, Func>,
     pub aggregations: BTreeMap<String, Func>,
+    pub bugs: BTreeMap<String, Bug>,
+    pub taxonomy: Taxonomy,
+}
+
+fn load_dir<T: serde::de::DeserializeOwned>(dir: &Path) -> BTreeMap<String, T> {
+    let mut m = BTreeMap::new();
+    for e in fs::read_dir(dir).unwrap_or_else(|e| panic!("{}: {e}", dir.display())) {
+        let p = e.unwrap().path();
+        if p.extension().is_some_and(|x| x == "toml") {
+            let v = toml::from_str(&fs::read_to_string(&p).unwrap()).unwrap_or_else(|e| panic!("{}: {e}", p.display()));
+            m.insert(p.file_stem().unwrap().to_str().unwrap().to_string(), v);
+        }
+    }
+    m
 }
 
 impl Registry {
+    /// Loads and cross-validates the registry; panics with the offending file on any error.
     pub fn load(root: &Path) -> Registry {
-        let dir = |d: &str| -> BTreeMap<String, Func> {
-            let mut m = BTreeMap::new();
-            for e in fs::read_dir(root.join(d)).unwrap() {
-                let p = e.unwrap().path();
-                let name = p.file_stem().unwrap().to_str().unwrap().to_string();
-                let mut f: Func = toml::from_str(&fs::read_to_string(&p).unwrap())
-                    .unwrap_or_else(|e| panic!("{}: {e}", p.display()));
-                for s in &f.sig {
-                    let ok_ret = s.returns == "arg0" || Ty::parse(&s.returns).is_some();
-                    let ok_bug = matches!(s.bug.as_deref(), None | Some("lenient") | Some("5xx"));
-                    assert!(ok_ret && ok_bug, "{}: bad sig {s:?}", p.display());
-                }
-                f.name = name.clone();
-                m.insert(name, f);
+        let r = root.join("registry");
+        let mut functions: BTreeMap<String, Func> = load_dir(&r.join("functions"));
+        let mut aggregations: BTreeMap<String, Func> = load_dir(&r.join("aggregations"));
+        let mut bugs: BTreeMap<String, Bug> = load_dir(&r.join("bugs"));
+        let taxonomy: Taxonomy = toml::from_str(&fs::read_to_string(r.join("taxonomy.toml")).unwrap())
+            .unwrap_or_else(|e| panic!("taxonomy.toml: {e}"));
+        for (id, b) in &mut bugs {
+            b.id = id.clone();
+            assert!(taxonomy.families.contains_key(&b.family), "bugs/{id}.toml: unknown family {}", b.family);
+            assert!(taxonomy.kinds.contains_key(&b.kind), "bugs/{id}.toml: unknown kind {}", b.kind);
+            assert!(matches!(b.triage.as_str(), "confirmed" | "needs-decision"), "bugs/{id}.toml: bad triage");
+            for rp in &b.repro {
+                assert!(matches!(b.expect(rp).as_str(), "200" | "4xx" | "5xx"), "bugs/{id}.toml: bad expect");
             }
-            m
+        }
+        let site_ok = |id: &str, at: &str| {
+            let b = bugs.get(id).unwrap_or_else(|| panic!("{at}: unknown bug {id}"));
+            assert!(SITE_KINDS.contains(&b.kind.as_str()), "{at}: bug {id} has kind {}, not modelable at a site", b.kind);
         };
-        Registry { functions: dir("registry/functions"), aggregations: dir("registry/aggregations") }
+        for (dir, m) in [("functions", &mut functions), ("aggregations", &mut aggregations)] {
+            for (name, f) in m.iter_mut() {
+                f.name = name.clone();
+                for s in &f.sig {
+                    let at = format!("{dir}/{name}.toml");
+                    assert!(s.returns == "arg0" || Ty::parse(&s.returns).is_some(), "{at}: bad returns {s:?}");
+                    if let Some(b) = &s.bug {
+                        site_ok(b, &at);
+                    }
+                }
+            }
+        }
+        for (b, at) in CODE_SITES {
+            site_ok(b, at);
+        }
+        Registry { functions, aggregations, bugs, taxonomy }
+    }
+
+    /// Every place the spec points at a bug: (bug id, human-readable site).
+    pub fn sites(&self) -> Vec<(String, String)> {
+        let mut out = vec![];
+        for (kind, m) in [("fn", &self.functions), ("agg", &self.aggregations)] {
+            for f in m.values() {
+                for s in &f.sig {
+                    if let Some(b) = &s.bug {
+                        out.push((b.clone(), format!("{kind} {}({})", f.name, s.args.join(", "))));
+                    }
+                }
+            }
+        }
+        out.extend(CODE_SITES.iter().map(|(b, at)| (b.to_string(), at.to_string())));
+        out
     }
 
     pub fn default_root() -> Registry {
@@ -221,6 +337,8 @@ pub struct Schema {
     pub cols: Vec<(String, Ty)>,
     /// Whether column order is defined (after `fields`/`stats`); otherwise compare as a set.
     pub ordered: bool,
+    /// Output of a global (no `by`) stats, carried through eval/fields. See bug `stats-then-count`.
+    pub global_agg: bool,
 }
 
 impl Schema {
@@ -240,7 +358,7 @@ impl Schema {
     }
 }
 
-/// Registry facts a query relies on, used to classify its outcome.
+/// Registry facts a query relies on, used to classify its outcome. Vectors hold bug ids.
 #[derive(Default, Debug, Clone)]
 pub struct Facts {
     pub lenient: Vec<String>,
@@ -248,7 +366,26 @@ pub struct Facts {
     pub may_fail: bool,
 }
 
-pub fn type_expr(e: &Expr, env: &Schema, funcs: &BTreeMap<String, Func>, facts: &mut Facts) -> Result<Ty, String> {
+impl Facts {
+    pub fn hit(&mut self, reg: &Registry, bug: &str) {
+        let v = if reg.bugs[bug].kind == "lenient" { &mut self.lenient } else { &mut self.crash };
+        if !v.iter().any(|b| b == bug) {
+            v.push(bug.to_string());
+        }
+    }
+
+    pub fn bugs(&self) -> impl Iterator<Item = &String> {
+        self.lenient.iter().chain(&self.crash)
+    }
+}
+
+pub fn type_expr(
+    e: &Expr,
+    env: &Schema,
+    reg: &Registry,
+    funcs: &BTreeMap<String, Func>,
+    facts: &mut Facts,
+) -> Result<Ty, String> {
     match e {
         Expr::Field(n) => env.get(n).ok_or_else(|| format!("unknown field {n}")),
         Expr::Int(_) => Ok(Ty::Int), // note int + int widens to bigint (see add.toml)
@@ -257,7 +394,7 @@ pub fn type_expr(e: &Expr, env: &Schema, funcs: &BTreeMap<String, Func>, facts: 
         Expr::Bool(_) => Ok(Ty::Bool),
         Expr::Call(name, args) => {
             let f = funcs.get(name).ok_or_else(|| format!("unknown function {name}"))?;
-            let tys = args.iter().map(|a| type_expr(a, env, funcs, facts)).collect::<Result<Vec<_>, _>>()?;
+            let tys = args.iter().map(|a| type_expr(a, env, reg, funcs, facts)).collect::<Result<Vec<_>, _>>()?;
             let sig = f
                 .sig
                 .iter()
@@ -265,11 +402,8 @@ pub fn type_expr(e: &Expr, env: &Schema, funcs: &BTreeMap<String, Func>, facts: 
                 .ok_or_else(|| {
                     format!("{name}({}) has no signature", tys.iter().map(|t| t.wire()).collect::<Vec<_>>().join(", "))
                 })?;
-            let tag = || format!("{name}({}): {}", sig.args.join(", "), sig.note);
-            match sig.bug.as_deref() {
-                Some("lenient") => facts.lenient.push(tag()),
-                Some("5xx") => facts.crash.push(tag()),
-                _ => {}
+            if let Some(b) = &sig.bug {
+                facts.hit(reg, b);
             }
             facts.may_fail |= sig.may_fail;
             Ok(sig.ret(&tys))
@@ -281,14 +415,17 @@ pub fn type_expr(e: &Expr, env: &Schema, funcs: &BTreeMap<String, Func>, facts: 
 pub fn step(cmd: &Cmd, env: &Schema, reg: &Registry, facts: &mut Facts) -> Result<Schema, String> {
     let need = |n: &str| env.get(n).ok_or_else(|| format!("unknown field {n}"));
     match cmd {
-        Cmd::Where(e) => match type_expr(e, env, &reg.functions, facts)? {
-            Ty::Bool => Ok(env.clone()),
-            t => Err(format!("where condition is {}", t.wire())),
+        Cmd::Where(e) => match type_expr(e, env, reg, &reg.functions, facts)? {
+            Ty::Bool => Ok(Schema { global_agg: false, ..env.clone() }),
+            t => {
+                facts.hit(reg, "logical-non-boolean");
+                Err(format!("where condition is {}", t.wire()))
+            }
         },
         Cmd::Eval(asg) => {
             let mut out = env.clone();
             for (n, e) in asg {
-                let t = type_expr(e, &out, &reg.functions, facts)?;
+                let t = type_expr(e, &out, reg, &reg.functions, facts)?;
                 // Overwriting an existing column moves it to the end.
                 out.cols.retain(|(c, _)| c != n);
                 out.cols.push((n.clone(), t));
@@ -298,22 +435,26 @@ pub fn step(cmd: &Cmd, env: &Schema, reg: &Registry, facts: &mut Facts) -> Resul
         Cmd::Stats(aggs, by) => {
             let mut cols = vec![];
             for (e, alias) in aggs {
-                cols.push((alias.clone(), type_expr(e, env, &reg.aggregations, facts)?));
+                cols.push((alias.clone(), type_expr(e, env, reg, &reg.aggregations, facts)?));
             }
             for b in by {
                 cols.push((b.clone(), need(b)?));
             }
-            Ok(Schema { cols, ordered: true })
+            let zero_arg = aggs.iter().all(|(e, _)| matches!(e, Expr::Call(_, a) if a.is_empty()));
+            if env.global_agg && by.is_empty() && zero_arg {
+                facts.hit(reg, "stats-then-count");
+            }
+            Ok(Schema { cols, ordered: true, global_agg: by.is_empty() })
         }
         Cmd::Sort(keys) => {
             for (k, _) in keys {
                 need(k)?;
             }
-            Ok(env.clone())
+            Ok(Schema { global_agg: false, ..env.clone() })
         }
         Cmd::Fields(fs) => {
             let cols = fs.iter().map(|f| Ok((f.clone(), need(f)?))).collect::<Result<_, String>>()?;
-            Ok(Schema { cols, ordered: true })
+            Ok(Schema { cols, ordered: true, global_agg: env.global_agg })
         }
     }
 }

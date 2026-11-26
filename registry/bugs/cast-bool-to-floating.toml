@@ -1,0 +1,7 @@
+title = "cast(<boolean> as double|float) returns 500"
+family = "operand-checks"
+kind = "server-error"
+gh = [5987]
+
+[[repro]]
+query = "source=ppl_hegel | eval x = cast(b as double) | fields x"

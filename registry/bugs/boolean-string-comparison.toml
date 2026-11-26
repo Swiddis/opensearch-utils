@@ -1,0 +1,8 @@
+title = "Comparing a boolean to a string is accepted"
+family = "coercion"
+kind = "lenient"
+triage = "needs-decision"
+notes = "Nested comparisons over these can 500 with ClassCastException (BigDecimal -> Boolean)."
+
+[[repro]]
+query = "source=ppl_hegel | where b < t"

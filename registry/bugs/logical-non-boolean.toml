@@ -1,0 +1,12 @@
+title = "Non-boolean operands to not/and/or/where return 500"
+family = "operand-checks"
+kind = "server-error"
+gh = [5986]
+notes = "`true and i` constant-folds to i and returns 200 typed int instead."
+
+[[repro]]
+query = "source=ppl_hegel | eval x = not i | fields x"
+[[repro]]
+query = "source=ppl_hegel | eval x = b and i | fields x"
+[[repro]]
+query = "source=ppl_hegel | where k"

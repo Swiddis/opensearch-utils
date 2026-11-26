@@ -1,13 +1,21 @@
 //! Property: for any generated pipeline, the engine's outcome class (200 + schema / 4xx / 5xx)
 //! matches what the registry-driven spec predicts. Known bugs are classified, never skipped.
 //!
-//! PPL_SURVEY=<file>: don't stop at the first failure; append every failure to <file> instead.
+//! PPL_SURVEY=<file>: don't stop at the first failure; append one JSON line per test case to
+//! <file> (bucket, bug ids hit, finding if any, query). `cargo run --bin report` aggregates it.
+//! PPL_COMMIT=<sha>: plugin commit under test; when set, repro outcomes go to ledger/repros.jsonl.
 
 use hegel::TestCase;
 use hegel::generators::{self as gs, Collection};
 use ppl_hegel::ppl::{self, Obs};
 use ppl_hegel::{Cmd, Expr, Facts, Pipeline, Registry, Schema, Sig, Ty, check, step};
+use serde_json::json;
 use std::{io::Write, sync::OnceLock};
+
+fn append_jsonl(path: impl AsRef<std::path::Path>, v: serde_json::Value) {
+    let mut f = std::fs::OpenOptions::new().create(true).append(true).open(path).unwrap();
+    writeln!(f, "{v}").unwrap();
+}
 
 fn registry() -> &'static Registry {
     static R: OnceLock<Registry> = OnceLock::new();
@@ -202,26 +210,29 @@ fn classify(spec: &Result<Schema, String>, facts: &Facts, obs: &Obs) -> Result<&
     }
 }
 
-/// Every registry bug with a `repro` still behaves as recorded. A failure here means the bug was
-/// fixed (or changed shape): update the registry entry.
+/// Every repro in `registry/bugs/` still shows its recorded outcome class. A failure means the bug
+/// was fixed or changed shape: update the bug record. Outcomes are logged to `ledger/repros.jsonl`
+/// when PPL_COMMIT is set, so the report can say on which commit a bug was last seen or fixed.
 #[test]
 fn known_bugs_reproduce() {
     let reg = registry();
+    let ledger = ppl::commit().map(|c| (c, concat!(env!("CARGO_MANIFEST_DIR"), "/ledger/repros.jsonl")));
     let mut stale = vec![];
-    for f in reg.functions.values().chain(reg.aggregations.values()) {
-        for s in &f.sig {
-            let (Some(bug), Some(q)) = (&s.bug, &s.repro) else { continue };
-            let ok = match (bug.as_str(), ppl::run(q)) {
-                ("5xx", Obs::Err { status: 500.., .. }) => true,
-                ("lenient", Obs::Ok(_)) => true,
-                _ => false,
-            };
-            if !ok {
-                stale.push(format!("{}({}) [{bug}]: {q}", f.name, s.args.join(", ")));
+    for b in reg.bugs.values() {
+        for r in &b.repro {
+            let (want, got) = (b.expect(r), ppl::run(&r.query));
+            if let Some((commit, path)) = &ledger {
+                append_jsonl(path, json!({
+                    "ts": ppl::now(), "commit": commit, "bug": b.id, "query": r.query,
+                    "expect": want, "got": got.class(), "matched": want == got.class(),
+                }));
+            }
+            if want != got.class() {
+                stale.push(format!("{} (expected {want}, got {got:?}): {}", b.id, r.query));
             }
         }
     }
-    assert!(stale.is_empty(), "STALE REGISTRY, promote these:\n{}", stale.join("\n"));
+    assert!(stale.is_empty(), "STALE REGISTRY, update these bug records:\n{}", stale.join("\n"));
 }
 
 #[hegel::test]
@@ -232,15 +243,25 @@ fn pipelines_match_spec(tc: TestCase) {
     tc.note(&q);
     let (spec, facts) = check(&p, &ppl::source_schema());
     let obs = ppl::run(&q);
-    match classify(&spec, &facts, &obs) {
-        Ok(bucket) => tc.event(bucket),
-        Err(finding) => match std::env::var("PPL_SURVEY") {
-            Ok(path) => {
-                tc.event(finding.split(':').next().unwrap());
-                let mut f = std::fs::OpenOptions::new().create(true).append(true).open(path).unwrap();
-                writeln!(f, "{q}\n  {finding}\n").unwrap();
+    let outcome = classify(&spec, &facts, &obs);
+    // Replay findings once: an outcome class that changes between identical runs is its own
+    // (nondeterministic) finding, and shouldn't be filed as a deterministic bug.
+    let flaky = outcome.is_err() && ppl::run(&q).class() != obs.class();
+    let bucket = match &outcome {
+        Ok(b) => b.to_string(),
+        Err(_) if flaky => "FLAKY".to_string(),
+        Err(f) => f.split(':').next().unwrap().to_string(),
+    };
+    tc.event(&bucket);
+    match std::env::var("PPL_SURVEY") {
+        Ok(path) => append_jsonl(path, json!({
+            "ts": ppl::now(), "commit": ppl::commit(), "bucket": bucket, "bugs": facts.bugs().collect::<Vec<_>>(),
+            "finding": outcome.as_ref().err(), "got": obs.class(), "query": q,
+        })),
+        Err(_) => {
+            if let Err(finding) = outcome {
+                panic!("{finding}\nquery: {q}")
             }
-            Err(_) => panic!("{finding}\nquery: {q}"),
-        },
+        }
     }
 }

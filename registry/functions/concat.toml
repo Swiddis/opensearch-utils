@@ -7,11 +7,8 @@ returns = "string"
 [[sig]]
 args = ["any", "any"]
 returns = "string"
-bug = "5xx"
-note = "non-string args pass type check, then codegen fails: Assignment conversion not possible to String (unfiled)"
-repro = "source=ppl_hegel | eval x = concat(k, i) | fields x"
+bug = "non-string-to-string-fn"
 [[sig]]
 args = ["any", "any", "any"]
 returns = "string"
-bug = "5xx"
-note = "same as 2-arg"
+bug = "non-string-to-string-fn"

@@ -1,0 +1,6 @@
+title = "Cross-index type conflicts resolve by JVM hash order; losing values become null"
+family = "mapping-merge"
+kind = "nondeterministic"
+gh = [5752, 5828, 5610]
+notes = """No repro on the single-index fixture yet. See ~/notes/ppl-typing/experiments/2026-11-25-multi-index-merge-nondeterminism.md
+(each conflicting field took both types across 6 restarts; int winning over double turned 2.5 into null)."""

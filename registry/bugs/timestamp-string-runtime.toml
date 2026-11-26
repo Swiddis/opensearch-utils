@@ -1,0 +1,7 @@
+title = "Unparseable timestamp string in where returns 500 (400 in eval)"
+family = "client-error-as-500"
+kind = "server-error"
+gh = [5988]
+
+[[repro]]
+query = "source=ppl_hegel | where ts > 'x'"

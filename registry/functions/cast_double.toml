@@ -5,9 +5,7 @@ returns = "double"
 [[sig]]
 args = ["boolean"]
 returns = "double"
-bug = "5xx"
-note = "codegen: no applicable constructor for boolean (unfiled); int/long casts work"
-repro = "source=ppl_hegel | eval x = cast(b as double) | fields x"
+bug = "cast-bool-to-floating"
 [[sig]]
 args = ["string"]
 returns = "double"

@@ -12,21 +12,16 @@ returns = "boolean"
 args = ["timestamp", "string"]
 returns = "boolean"
 may_fail = true
-bug = "5xx"
-note = "unparseable timestamp string fails at runtime with 500 'background task failed' instead of 4xx (unfiled)"
-repro = "source=ppl_hegel | where ts = 'x'"
+bug = "timestamp-string-runtime"
 [[sig]]
 args = ["numeric", "string"]
 returns = "boolean"
-bug = "lenient"
-note = "implicit string->number coercion in comparison; decide if intended"
+bug = "string-number-comparison"
 may_fail = true
-repro = "source=ppl_hegel | where i = k"
 [[sig]]
 args = ["string", "numeric"]
 returns = "boolean"
-bug = "lenient"
-note = "implicit string->number coercion in comparison; decide if intended"
+bug = "string-number-comparison"
 may_fail = true
 [[sig]]
 args = ["boolean", "boolean"]
@@ -34,11 +29,8 @@ returns = "boolean"
 [[sig]]
 args = ["boolean", "string"]
 returns = "boolean"
-bug = "lenient"
-note = "boolean vs string comparison accepted; can 500 with ClassCastException in nested comparisons (unfiled)"
-repro = "source=ppl_hegel | where b = t"
+bug = "boolean-string-comparison"
 [[sig]]
 args = ["string", "boolean"]
 returns = "boolean"
-bug = "lenient"
-note = "boolean vs string comparison accepted (unfiled)"
+bug = "boolean-string-comparison"

@@ -5,11 +5,8 @@ returns = "boolean"
 [[sig]]
 args = ["int"]
 returns = "boolean"
-bug = "5xx"
-note = "`not i`: codegen no applicable method for Integer (unfiled)"
-repro = "source=ppl_hegel | eval x = not i | fields x"
+bug = "logical-non-boolean"
 [[sig]]
 args = ["any"]
 returns = "boolean"
-bug = "5xx"
-note = "non-boolean arg reaches codegen (unfiled)"
+bug = "logical-non-boolean"
