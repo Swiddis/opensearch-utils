@@ -171,8 +171,10 @@ expect = "4xx"             # optional; outcome class today. Default from kind:
   is repro-only, which is fine for shapes too specific to model; see `stacked-stats-dc-planner`.
 - **Repros** must be safe to rerun: no query that hangs or exhausts the node. The client gives up
   after `PPL_TIMEOUT` seconds (default 20) and counts that as 5xx, but the server keeps working.
-- `known_bugs_reproduce` runs every repro, appends the outcome to `ledger/repros.jsonl` (when
-  the plugin commit is known), and fails when one changes. That's how fixes get noticed.
+- `known_bugs_reproduce` runs every repro and fails when one changes. That's how fixes get
+  noticed. When the plugin commit is known, it also appends the outcome to `ledger/repros.jsonl`,
+  but only if it differs from the last row for the same commit, bug and query, so reruns on the
+  same build add nothing.
 
 ## Fixture
 

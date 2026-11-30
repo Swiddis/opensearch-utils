@@ -264,15 +264,31 @@ fn classify_modeled(spec: &Result<Schema, String>, facts: &Facts, obs: &Obs) -> 
 fn known_bugs_reproduce() {
     let reg = registry();
     let ledger = ppl::commit().map(|c| (c, concat!(env!("CARGO_MANIFEST_DIR"), "/ledger/repros.jsonl")));
+    // Latest (expect, got) per (commit, bug, query). A row is only appended when that changes, so
+    // reruns on the same build don't grow the ledger, but a repro that changes on the same commit
+    // (flakiness, a locally patched plugin, an edited `expect`) is still recorded.
+    let mut last: std::collections::HashMap<(String, String, String), (String, String)> = Default::default();
+    if let Some((_, path)) = &ledger {
+        for line in std::fs::read_to_string(path).unwrap_or_default().lines() {
+            let v: serde_json::Value = serde_json::from_str(line).unwrap();
+            let s = |k: &str| v[k].as_str().unwrap_or("").to_string();
+            last.insert((s("commit"), s("bug"), s("query")), (s("expect"), s("got")));
+        }
+    }
     let mut stale = vec![];
     for b in reg.bugs.values() {
         for r in &b.repro {
             let (want, got) = (b.expect(r), ppl::run(&r.query));
             if let Some((commit, path)) = &ledger {
-                append_jsonl(path, json!({
-                    "ts": ppl::now(), "commit": commit, "bug": b.id, "query": r.query,
-                    "expect": want, "got": got.class(), "matched": want == got.class(),
-                }));
+                let key = (commit.clone(), b.id.clone(), r.query.clone());
+                let outcome = (want.clone(), got.class().to_string());
+                if last.get(&key) != Some(&outcome) {
+                    append_jsonl(path, json!({
+                        "ts": ppl::now(), "commit": commit, "bug": b.id, "query": r.query,
+                        "expect": want, "got": got.class(), "matched": want == got.class(),
+                    }));
+                    last.insert(key, outcome);
+                }
             }
             if want != got.class() {
                 stale.push(format!("{} (expected {want}, got {got:?}): {}", b.id, r.query));

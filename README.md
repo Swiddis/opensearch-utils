@@ -43,8 +43,8 @@ PPL_SURVEY=~/workplace/ppl-hegel/survey.jsonl cargo run --bin report
 cargo run --bin report -- gaps
 ```
 
-`known_bugs_reproduce` runs every bug's repro queries and appends the outcomes to
-`ledger/repros.jsonl`. That ledger is committed, and it's how the report knows the commit
+`known_bugs_reproduce` runs every bug's repro queries and appends an outcome to
+`ledger/repros.jsonl` only when it differs from the last one recorded for that commit, bug and query (so reruns on the same build add nothing). That ledger is committed, and it's how the report knows the commit
 where a bug was first seen and the commit where it was fixed. `HEGEL_SEED=<n>` makes a run
 reproducible. 3000 cases take about 25 s.
 
