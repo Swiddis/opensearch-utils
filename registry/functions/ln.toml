@@ -5,3 +5,11 @@ returns = "double"
 arg = 0
 requires = "positive"
 on_invalid = "reject-4xx"
+[[sig]]
+args = ["string"]
+returns = "double"
+[[sig.check]]
+arg = 0
+requires = "numeric-string"
+on_invalid = "null-row"
+
