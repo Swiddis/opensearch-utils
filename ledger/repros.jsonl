@@ -14,3 +14,19 @@
 {"bug":"string-number-comparison","commit":"c7e2cea98","expect":"200","got":"200","matched":true,"query":"source=ppl_hegel | where i < k","ts":1795666721}
 {"bug":"substring-negative-length","commit":"c7e2cea98","expect":"5xx","got":"5xx","matched":true,"query":"source=ppl_hegel | eval x = substring(k, 1, -1) | fields x","ts":1795666721}
 {"bug":"timestamp-string-runtime","commit":"c7e2cea98","expect":"5xx","got":"5xx","matched":true,"query":"source=ppl_hegel | where ts > 'x'","ts":1795666721}
+{"bug":"boolean-string-comparison","commit":"c7e2cea98","expect":"200","got":"200","matched":true,"query":"source=ppl_hegel | where b < t","ts":1796062421}
+{"bug":"cast-bool-to-floating","commit":"c7e2cea98","expect":"5xx","got":"5xx","matched":true,"query":"source=ppl_hegel | eval x = cast(b as double) | fields x","ts":1796062421}
+{"bug":"eval-self-assign-rename","commit":"c7e2cea98","expect":"4xx","got":"4xx","matched":true,"query":"source=ppl_hegel | stats min(b) as x | eval x = x | fields x","ts":1796062421}
+{"bug":"implicit-string-to-double","commit":"c7e2cea98","expect":"200","got":"200","matched":true,"query":"source=ppl_hegel | eval x = (i + k) | fields x","ts":1796062421}
+{"bug":"implicit-string-to-double","commit":"c7e2cea98","expect":"200","got":"200","matched":true,"query":"source=ppl_hegel | stats sum(k) as x","ts":1796062422}
+{"bug":"logical-non-boolean","commit":"c7e2cea98","expect":"5xx","got":"5xx","matched":true,"query":"source=ppl_hegel | eval x = not i | fields x","ts":1796062422}
+{"bug":"logical-non-boolean","commit":"c7e2cea98","expect":"5xx","got":"5xx","matched":true,"query":"source=ppl_hegel | eval x = b and i | fields x","ts":1796062422}
+{"bug":"logical-non-boolean","commit":"c7e2cea98","expect":"5xx","got":"4xx","matched":false,"query":"source=ppl_hegel | where k","ts":1796062422}
+{"bug":"non-string-to-string-fn","commit":"c7e2cea98","expect":"5xx","got":"5xx","matched":true,"query":"source=ppl_hegel | eval x = concat(k, i) | fields x","ts":1796062422}
+{"bug":"non-string-to-string-fn","commit":"c7e2cea98","expect":"5xx","got":"5xx","matched":true,"query":"source=ppl_hegel | eval x = locate(1, k) | fields x","ts":1796062422}
+{"bug":"stats-then-count","commit":"c7e2cea98","expect":"5xx","got":"5xx","matched":true,"query":"source=ppl_hegel | stats count() as a | stats count() as c","ts":1796062422}
+{"bug":"stats-then-count","commit":"c7e2cea98","expect":"5xx","got":"5xx","matched":true,"query":"source=ppl_hegel | stats count() as a | eval z = 1 | stats count() as c","ts":1796062422}
+{"bug":"string-int-decimal-sarg","commit":"c7e2cea98","expect":"5xx","got":"5xx","matched":true,"query":"source=ppl_hegel | where k = 0.5 or k = 0","ts":1796062422}
+{"bug":"string-number-comparison","commit":"c7e2cea98","expect":"200","got":"200","matched":true,"query":"source=ppl_hegel | where i < k","ts":1796062422}
+{"bug":"substring-negative-length","commit":"c7e2cea98","expect":"5xx","got":"5xx","matched":true,"query":"source=ppl_hegel | eval x = substring(k, 1, -1) | fields x","ts":1796062422}
+{"bug":"timestamp-string-runtime","commit":"c7e2cea98","expect":"5xx","got":"5xx","matched":true,"query":"source=ppl_hegel | where ts > 'x'","ts":1796062422}
