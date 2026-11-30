@@ -1,6 +1,7 @@
 title = "Stacked stats with dc: planner loops until heap exhaustion (OOM kills the node), or 500s"
 family = "planner-invariants"
 kind = "server-error"
+gh = [6007]
 notes = """
 DO NOT add the looping query as a repro (each run leaves a worker spinning and eating heap): \
 `stats dc(i) as a1, max(i) as a2 by i | stats dc(a2) as a3 by a2, a1` never finishes planning. \
