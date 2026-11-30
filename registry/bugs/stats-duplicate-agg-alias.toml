@@ -1,0 +1,11 @@
+title = "Identical aggregations in one stats are merged and the later alias is lost"
+family = "planner-invariants"
+kind = "wrong-result"
+notes = """
+`stats dc(l) as a1, dc(l) as a2` responds with both columns, but downstream the second alias \
+resolves to the first: `| fields a2` returns a column named a1, and `| stats max(a2)` fails with \
+`Field [a2] not found`. Code site in step(Stats)."""
+
+[[repro]]
+query = "source=ppl_hegel | stats dc(l) as a1, dc(l) as a2 | stats max(a2) as m"
+expect = "4xx"

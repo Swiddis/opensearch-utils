@@ -1,0 +1,13 @@
+title = "dc over a NOT NULL column alongside another aggregation: 500 Type mismatch"
+family = "planner-invariants"
+kind = "server-error"
+notes = """
+`eval e = 20 | stats dc(e) as a, avg(l) as b by k` fails with `Type mismatch: rel rowtype: \
+RecordType(VARCHAR k, ...)`. NOT NULL columns come from constant evals or a global stats' output \
+(`stats count(l) as a | stats avg(a) as b, dc(a) as c by a`). Either aggregation alone works. \
+Code site in step(Stats): dc over a constant-eval column or after a global stats, with 2+ aggs."""
+
+[[repro]]
+query = "source=ppl_hegel | eval e = 20 | stats dc(e) as a, avg(l) as b by k"
+[[repro]]
+query = "source=ppl_hegel | stats count(l) as a | stats avg(a) as b, dc(a) as c by a"

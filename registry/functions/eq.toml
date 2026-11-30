@@ -11,18 +11,26 @@ returns = "boolean"
 [[sig]]
 args = ["timestamp", "string"]
 returns = "boolean"
-may_fail = true
+[[sig.check]]
+arg = 1
+requires = "timestamp-string"
+on_invalid = "reject-4xx"
 bug = "timestamp-string-runtime"
+bug_when = "any"
 [[sig]]
 args = ["numeric", "string"]
 returns = "boolean"
-bug = "string-number-comparison"
-may_fail = true
+[[sig.check]]
+arg = 1
+requires = "numeric-string"
+on_invalid = "null-row"
 [[sig]]
 args = ["string", "numeric"]
 returns = "boolean"
-bug = "string-number-comparison"
-may_fail = true
+[[sig.check]]
+arg = 0
+requires = "numeric-string"
+on_invalid = "null-row"
 [[sig]]
 args = ["boolean", "boolean"]
 returns = "boolean"
@@ -34,3 +42,12 @@ bug = "boolean-string-comparison"
 args = ["string", "boolean"]
 returns = "boolean"
 bug = "boolean-string-comparison"
+[[sig]]
+args = ["string", "timestamp"]
+returns = "boolean"
+[[sig.check]]
+arg = 0
+requires = "timestamp-string"
+on_invalid = "reject-4xx"
+bug = "timestamp-string-runtime"
+bug_when = "any"

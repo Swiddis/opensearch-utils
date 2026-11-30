@@ -1,0 +1,10 @@
+title = "locate with start position 0 returns 500"
+family = "client-error-as-500"
+kind = "server-error"
+notes = """
+`locate('a', k, 0)` fails with CalciteException `Invalid input for POSITION function: from operand \
+value must not be zero`. Negative and past-the-end starts are accepted. Intended is a 4xx (or \
+MySQL-style 0); not a 500. Same mechanism as substring-negative-length."""
+
+[[repro]]
+query = "source=ppl_hegel | eval x = locate('a', k, 0) | fields x"

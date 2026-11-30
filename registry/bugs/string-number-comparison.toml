@@ -1,8 +1,0 @@
-title = "Comparing a string to a number is accepted (implicit coercion)"
-family = "coercion"
-kind = "lenient"
-triage = "needs-decision"
-notes = "Mixing int and decimal literals in one filter crashes: see string-int-decimal-sarg."
-
-[[repro]]
-query = "source=ppl_hegel | where i < k"

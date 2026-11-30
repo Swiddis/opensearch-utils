@@ -1,0 +1,11 @@
+title = "Nested cast of a boolean (cast(cast(b as int) as long)) returns 500"
+family = "operand-checks"
+kind = "server-error"
+notes = """
+Janino: `Cannot access non-final local variable "case_when_value" from inner class`. \
+cast(b as int), cast(b as int) + 1 and cast(cast(b as int) as int) all work. Likely the CASE \
+expansion used for boolean->number (cf. #5993) being captured inside a second cast's lambda. \
+Repro-only for now (a site would need nested-call matching)."""
+
+[[repro]]
+query = "source=ppl_hegel | eval x = cast(cast(b as int) as long) | fields x"

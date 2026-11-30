@@ -8,7 +8,7 @@
 use hegel::TestCase;
 use hegel::generators::{self as gs, Collection};
 use ppl_hegel::ppl::{self, Obs};
-use ppl_hegel::{Cmd, Expr, Facts, Pipeline, Registry, Schema, Sig, Ty, check, step};
+use ppl_hegel::{Cmd, Expr, Facts, Pipeline, Registry, Schema, Sig, Tri, Ty, Vals, check, pred, step, vals_of};
 use serde_json::json;
 use std::{io::Write, sync::OnceLock};
 
@@ -35,11 +35,33 @@ fn chance(tc: &TestCase, p: f64) -> bool {
     tc.draw_silent(gs::weighted_booleans(p))
 }
 
+/// String literals: plain words, numeric-looking strings, and a timestamp string, so value checks
+/// see both valid and invalid inputs.
+const STRS: &[&str] = &["", "a", "x", "complete", " ms", "42", "-7", "3.5", "2024-01-01 00:00:00"];
+
+/// A leaf of type `t` whose values all satisfy (`want = Yes`) or include a violation of
+/// (`want = No`) the predicate `requires`. None if the environment has no such leaf.
+fn leaf_where(tc: &TestCase, env: &Schema, t: Ty, requires: &str, want: Tri) -> Option<Expr> {
+    let fits = |e: &Expr| match vals_of(e, env) {
+        Vals::Exact(vs) if !vs.is_empty() => {
+            let ts: Vec<Tri> = vs.iter().map(|v| pred(requires, v)).collect();
+            if want == Tri::Yes { ts.iter().all(|x| *x == Tri::Yes) } else { ts.contains(&Tri::No) }
+        }
+        _ => false,
+    };
+    let mut opts: Vec<Expr> = env.cols.iter().filter(|(_, ct)| *ct == t).map(|(n, _)| Expr::Field(n.clone())).collect();
+    if t == Ty::Str {
+        opts.extend(STRS.iter().map(|s| Expr::Str(s.to_string())));
+    }
+    opts.retain(fits);
+    (!opts.is_empty()).then(|| pick(tc, &opts))
+}
+
 fn literal(tc: &TestCase, t: Ty) -> Option<Expr> {
     Some(match t {
         Ty::Int => Expr::Int(tc.draw_silent(gs::integers::<i64>().min_value(0).max_value(20))),
         Ty::Double => Expr::Double(format!("{}.5", tc.draw_silent(gs::integers::<u8>().max_value(20)))),
-        Ty::Str => Expr::Str(pick(tc, &["", "a", "x", "complete", " ms"]).to_string()),
+        Ty::Str => Expr::Str(pick(tc, STRS).to_string()),
         Ty::Bool => Expr::Bool(chance(tc, 0.5)),
         Ty::Bigint | Ty::Ts => return None, // no literal syntax yields these types
     })
@@ -84,7 +106,18 @@ fn expr(tc: &TestCase, reg: &Registry, env: &Schema, want: Option<Ty>, depth: u3
             .collect();
         if !cands.is_empty() {
             let (name, sig) = cands[tc.draw_silent(gs::integers::<usize>().max_value(cands.len() - 1))];
-            let args = arg_types(tc, sig, want).into_iter().map(|t| expr(tc, reg, env, Some(t), depth - 1)).collect();
+            let args = arg_types(tc, sig, want)
+                .into_iter()
+                .enumerate()
+                .map(|(i, t)| {
+                    // Aim checked arguments at either side of their predicate half the time.
+                    let checked = sig.check.iter().find(|c| c.arg == i);
+                    checked
+                        .filter(|_| chance(tc, 0.5))
+                        .and_then(|c| leaf_where(tc, env, t, &c.requires, if chance(tc, 0.5) { Tri::Yes } else { Tri::No }))
+                        .unwrap_or_else(|| expr(tc, reg, env, Some(t), depth - 1))
+                })
+                .collect();
             return Expr::Call(name.to_string(), args);
         }
     }
@@ -176,14 +209,28 @@ fn pipeline<'r>(tc: &TestCase, reg: &'r Registry) -> Pipeline<'r> {
 
 /// Ok(bucket) = outcome is consistent with the spec + registry; Err = a finding.
 fn classify(spec: &Result<Schema, String>, facts: &Facts, obs: &Obs) -> Result<&'static str, String> {
+    match classify_modeled(spec, facts, obs) {
+        // Unmodeled bugs (wrong names/values/types) explain whatever deviation we see.
+        Err(_) if !facts.other.is_empty() => Ok("known-bug: unmodeled"),
+        r => r,
+    }
+}
+
+fn classify_modeled(spec: &Result<Schema, String>, facts: &Facts, obs: &Obs) -> Result<&'static str, String> {
     // A known-5xx signature that didn't crash was usually pruned or constant-folded away, so it
     // isn't evidence of a fix (`known_bugs_reproduce` covers that); classify the rest normally.
-    let good = facts.lenient.is_empty() && facts.crash.is_empty();
+    let good = facts.bugs().next().is_none();
     match (spec, obs) {
         (_, Obs::Err { status: 500.., .. }) if !facts.crash.is_empty() => Ok("known-bug: 5xx"),
-        // 4xx is the intended fix direction for a known-5xx signature.
-        (_, Obs::Err { status: 400..=499, .. }) if !facts.crash.is_empty() => Ok("known-bug: rejected"),
+        // 4xx is the intended fix direction for a known-5xx site, and the recorded behaviour of a
+        // known wrong-rejection site. Neither firing is evidence of a fix (pruning, folding,
+        // a Maybe verdict); `known_bugs_reproduce` covers that.
+        (_, Obs::Err { status: 400..=499, .. }) if !facts.crash.is_empty() || !facts.rejects.is_empty() => {
+            Ok("known-bug: rejected")
+        }
         (Err(_), Obs::Err { status: 400..=499, .. }) => Ok("ok: rejected"),
+        // A known-5xx site can also be constant-folded or pruned into a 200 (`where abs(1.5)`).
+        (Err(_), Obs::Ok(_)) if !facts.crash.is_empty() => Ok("known-bug: masked"),
         (Err(why), Obs::Err { status, kind, msg }) => {
             Err(format!("BAD ERROR: {status} {kind} on ill-typed query (spec: {why}): {msg}"))
         }

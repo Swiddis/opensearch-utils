@@ -1,0 +1,10 @@
+title = "cast(<timestamp> as int|long|double) is accepted"
+family = "coercion"
+kind = "lenient"
+triage = "needs-decision"
+notes = """
+Returns 200 typed int/bigint/double. conversion.md doesn't list timestamp as a cast source for \
+numeric targets; if it's meant to be epoch seconds/millis, document it and drop this record."""
+
+[[repro]]
+query = "source=ppl_hegel | eval x = cast(ts as long) | fields x"

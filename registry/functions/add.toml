@@ -12,10 +12,14 @@ returns = "string"
 [[sig]]
 args = ["numeric", "string"]
 returns = "double"
-bug = "implicit-string-to-double"
-may_fail = true
+[[sig.check]]
+arg = 1
+requires = "numeric-string"
+on_invalid = "null-row"
 [[sig]]
 args = ["string", "numeric"]
 returns = "double"
-bug = "implicit-string-to-double"
-may_fail = true
+[[sig.check]]
+arg = 0
+requires = "numeric-string"
+on_invalid = "null-row"

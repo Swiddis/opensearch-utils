@@ -8,4 +8,11 @@ returns = "bigint"
 [[sig]]
 args = ["string"]
 returns = "bigint"
-may_fail = true
+[[sig.check]]
+arg = 0
+requires = "numeric-string"
+on_invalid = "null-row"
+[[sig]]
+args = ["timestamp"]
+returns = "bigint"
+bug = "cast-timestamp-to-number"

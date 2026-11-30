@@ -1,3 +1,7 @@
 [[sig]]
 args = ["numeric"]
 returns = "double"
+[[sig.check]]
+arg = 0
+requires = "positive"
+on_invalid = "reject-4xx"

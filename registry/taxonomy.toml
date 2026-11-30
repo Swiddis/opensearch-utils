@@ -25,6 +25,10 @@ description = "200, but a column's type differs from the spec"
 severity = 4
 description = "right status class, but the error leaks internals (AssertionError, null code, plan dump)"
 
+[kinds.wrong-rejection]
+severity = 3
+description = "4xx for input the spec accepts"
+
 [kinds.lenient]
 severity = 5
 description = "accepts input the spec rejects; may be intended (see triage)"

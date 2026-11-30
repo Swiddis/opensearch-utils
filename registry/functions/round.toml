@@ -8,5 +8,7 @@ may_fail = true  # huge scale -> 4xx "Value out of range"
 [[sig]]
 args = ["string"]
 returns = "double"
-bug = "implicit-string-to-double"
-may_fail = true
+[[sig.check]]
+arg = 0
+requires = "numeric-string"
+on_invalid = "null-row"

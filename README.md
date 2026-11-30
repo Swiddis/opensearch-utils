@@ -63,49 +63,22 @@ reproducible. 3000 cases take about 25 s.
 
 ```
 registry/
+  README.md              precise reference: signature format, value checks, bug records
   taxonomy.toml          kinds (severity of what the user sees) and families (root-cause classes)
   bugs/<id>.toml         one record per known deviation: family, kind, GH issues, triage, repros
-  functions/<name>.toml  signatures; a signature with `bug = "<id>"` is a site of that bug
+  functions/<name>.toml  signatures, with value checks; a `bug` on a signature or check is a site
   aggregations/<name>.toml
 ```
 
-A bug record:
-
-```toml
-title  = "String operands implicitly coerced to DOUBLE in numeric functions and aggregations"
-family = "coercion"         # key into [families] in taxonomy.toml
-kind   = "lenient"          # key into [kinds]: wrong-result | nondeterministic | server-error | wrong-type | bad-error | lenient
-gh     = []                 # GH issue numbers; empty = not filed yet (the report lists these)
-triage = "needs-decision"   # or "confirmed" (default)
-notes  = "..."
-
-[[repro]]
-query  = "source=ppl_hegel | eval x = (i + k) | fields x"
-expect = "200"              # outcome class today; defaults to 200 for lenient, 5xx otherwise
-```
-
-A site, one per signature:
-
-```toml
-template = "({0} + {1})"         # optional; default renders name({0}, {1}, ...)
-
-[[sig]]
-args = ["numeric", "string"]     # concrete type, or integral | numeric | any; first match wins
-returns = "double"               # concrete type, or arg0
-may_fail = true                  # a data-dependent runtime 4xx is fine (overflow, bad strings)
-bug = "implicit-string-to-double"
-```
-
-- Only `lenient` and `server-error` bugs can have sites, because those are the kinds the classifier can model. Other kinds are repro-only for now.
-- Some sites need spec logic rather than a signature (e.g. "global stats followed by stats of zero-arg aggs"). Those live in `step()` in `src/lib.rs` and are listed in `CODE_SITES`, so the report counts them too.
-- The registry is validated on load: unknown families, kinds or bug ids, or a site pointing at a kind that can't be modeled, all panic with the offending file.
-
-Types: `int bigint double string boolean timestamp`, the wire names in the `_plugins/_ppl` response schema.
+See [`registry/README.md`](registry/README.md) for what every field means. In short: `args` and
+`returns` are the type rules, `[[sig.check]]` says which *values* are valid and whether a bad one
+gives a null for that row (`null-row`) or fails the query (`reject-4xx`), and `bug` points at a
+record in `bugs/`.
 
 ### Workflow on a finding
 
 1. Reduce the query by hand (`curl` it against `:9277`). Shrinking helps, but its output is still noisy.
-2. If the spec is wrong (a misjudged return type), fix the signature.
+2. If the spec is wrong, fix it: a misjudged return type goes in the signature; an outcome that depends on the *values* (a 4xx only for some inputs, or a null for bad ones) goes in a `[[sig.check]]`. See [`registry/README.md`](registry/README.md).
 3. If the engine is wrong, find or create the bug record in `registry/bugs/` (one per mechanism, not per function). Point the affected signatures at it, add a `repro`, and rerun. The generator keeps exploring through those sites.
 4. File it upstream and add the number to `gh`.
 5. When `known_bugs_reproduce` fails or the report says "changed", the bug was probably fixed. Update or delete the record. Its history stays in the ledger.

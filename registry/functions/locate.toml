@@ -4,6 +4,11 @@ returns = "int"
 [[sig]]
 args = ["string", "string", "integral"]
 returns = "int"
+[[sig.check]]
+arg = 2
+requires = "nonzero"
+on_invalid = "reject-4xx"
+bug = "locate-zero-start"
 [[sig]]
 args = ["integral", "string"]
 returns = "int"

@@ -40,6 +40,9 @@ network.host: 127.0.0.1
 http.port: $PORT
 transport.port: $((PORT + 100))
 discovery.type: single-node
+# The generator pushes down many structurally distinct scripts; the default 75/5m trips the
+# script circuit breaker and every later pushdown 500s, which pollutes surveys.
+script.max_compilations_rate: 100000/1m
 plugins.query.datasources.encryption.masterkey: "0123456789abcdef01234567"
 EOF
   { echo "os_url=$OS_URL"; echo "job_scheduler=$ts"; date -u +downloaded=%FT%TZ; } > "$N/versions"

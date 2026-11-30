@@ -47,6 +47,79 @@ impl Ty {
     }
 }
 
+// ---------- values (refinements) ----------
+//
+// Types describe columns; refinements describe the values in them. The spec tracks, per column,
+// the exact set of non-null values that may occur (known for fixture columns and literals, `Top`
+// once a function computes something). Value checks on signatures (`[[sig.check]]`) use these sets
+// to predict data-dependent outcomes. Refinements never enter signature matching or schema comparison.
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum V {
+    S(String),
+    I(i64),
+    F(f64),
+    B(bool),
+}
+
+/// The non-null values an expression may take. `Exact` lists them all; `Top` means unknown.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Vals {
+    Top,
+    Exact(Vec<V>),
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Tri {
+    Yes,
+    No,
+    Unknown,
+}
+
+/// Value predicates usable as `requires` in a signature check.
+pub const PREDICATES: &[&str] = &["numeric-string", "nonneg", "positive", "nonzero", "timestamp-string"];
+
+fn digits(s: &str) -> bool {
+    !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit())
+}
+
+/// Three-valued on purpose: only clearly-valid and clearly-invalid values give a definite answer,
+/// so engine parser quirks (`1e3`, `" 12"`, `NaN`) land on Unknown instead of a wrong prediction.
+pub fn pred(name: &str, v: &V) -> Tri {
+    let any_digit = |s: &str| s.bytes().any(|b| b.is_ascii_digit());
+    match (name, v) {
+        ("numeric-string", V::S(s)) => {
+            let body = s.strip_prefix('-').unwrap_or(s);
+            let mut parts = body.splitn(2, '.');
+            let (a, b) = (parts.next().unwrap_or(""), parts.next());
+            if digits(a) && b.is_none_or(digits) {
+                Tri::Yes
+            } else if !any_digit(s) {
+                Tri::No
+            } else {
+                Tri::Unknown
+            }
+        }
+        ("nonneg", V::I(i)) => if *i >= 0 { Tri::Yes } else { Tri::No },
+        ("nonneg", V::F(f)) => if *f >= 0.0 { Tri::Yes } else { Tri::No },
+        ("positive", V::I(i)) => if *i > 0 { Tri::Yes } else { Tri::No },
+        ("positive", V::F(f)) => if *f > 0.0 { Tri::Yes } else { Tri::No },
+        ("nonzero", V::I(i)) => if *i != 0 { Tri::Yes } else { Tri::No },
+        ("timestamp-string", V::S(s)) => {
+            let b = s.as_bytes();
+            let shape = b.len() == 19
+                && b.iter().enumerate().all(|(i, c)| match i {
+                    4 | 7 => *c == b'-',
+                    10 => *c == b' ',
+                    13 | 16 => *c == b':',
+                    _ => c.is_ascii_digit(),
+                });
+            if shape { Tri::Yes } else if !any_digit(s) { Tri::No } else { Tri::Unknown }
+        }
+        _ => Tri::Unknown,
+    }
+}
+
 // ---------- registry ----------
 
 #[derive(Deserialize, Clone, Debug)]
@@ -57,9 +130,36 @@ pub struct Sig {
     /// Id of a record in `registry/bugs/` describing how the engine deviates on this signature.
     #[serde(default)]
     pub bug: Option<String>,
-    /// Data-dependent runtime 4xx is acceptable (e.g. casting arbitrary strings).
+    /// A data-dependent 4xx is acceptable and the spec can't predict it (e.g. overflow).
+    /// Prefer a `check` when the condition is a property of an argument's values.
     #[serde(default)]
     pub may_fail: bool,
+    /// Value-level requirements on arguments. See `registry/README.md`.
+    #[serde(default)]
+    pub check: Vec<Check>,
+}
+
+/// A value requirement on one argument, and what the engine should do when a value violates it.
+#[derive(Deserialize, Clone, Debug)]
+pub struct Check {
+    /// 0-based argument index.
+    pub arg: usize,
+    /// One of `PREDICATES`.
+    pub requires: String,
+    /// Intended behaviour on a violating value: `null-row` (that row's result is null, the query
+    /// succeeds) or `reject-4xx` (the query fails with a 4xx).
+    pub on_invalid: String,
+    /// Bug the engine shows on violating values (instead of `on_invalid`), limited by `bug_when`.
+    #[serde(default)]
+    pub bug: Option<String>,
+    /// `any`, `constant` (the argument has no field references, so it's constant-folded at plan
+    /// time), or `filter` (the call is inside a `where` condition).
+    #[serde(default = "any_ctx")]
+    pub bug_when: String,
+}
+
+fn any_ctx() -> String {
+    "any".into()
 }
 
 impl Sig {
@@ -119,7 +219,14 @@ pub struct Repro {
 
 impl Bug {
     pub fn expect(&self, r: &Repro) -> String {
-        r.expect.clone().unwrap_or_else(|| if self.kind == "lenient" { "200" } else { "5xx" }.into())
+        r.expect.clone().unwrap_or_else(|| {
+            match self.kind.as_str() {
+                "lenient" => "200",
+                "wrong-rejection" => "4xx",
+                _ => "5xx",
+            }
+            .into()
+        })
     }
 }
 
@@ -145,12 +252,15 @@ pub struct Taxonomy {
 }
 
 /// Bug kinds the spec can model at a site; other kinds are repro-only for now.
-pub const SITE_KINDS: &[&str] = &["lenient", "server-error"];
+pub const SITE_KINDS: &[&str] = &["lenient", "server-error", "wrong-rejection", "wrong-result", "wrong-type"];
 
 /// Bug sites that live in spec code rather than in a registry file: (bug id, where).
 pub const CODE_SITES: &[(&str, &str)] = &[
     ("stats-then-count", "command stats: global stats (via eval/fields) then stats of only zero-arg aggs"),
     ("logical-non-boolean", "command where: non-boolean condition"),
+    ("eval-self-assign-rename", "command eval: x = x"),
+    ("stats-duplicate-agg-alias", "command stats: two identical aggregation calls"),
+    ("dc-not-null-type-mismatch", "command stats: dc over a constant/global-agg column, with 2+ aggregations"),
 ];
 
 /// Commands the spec models (used by `report gaps`).
@@ -206,6 +316,15 @@ impl Registry {
                     if let Some(b) = &s.bug {
                         site_ok(b, &at);
                     }
+                    for c in &s.check {
+                        assert!(c.arg < s.args.len(), "{at}: check arg {} out of range {s:?}", c.arg);
+                        assert!(PREDICATES.contains(&c.requires.as_str()), "{at}: unknown predicate {}", c.requires);
+                        assert!(matches!(c.on_invalid.as_str(), "null-row" | "reject-4xx"), "{at}: bad on_invalid {}", c.on_invalid);
+                        assert!(matches!(c.bug_when.as_str(), "any" | "constant" | "filter"), "{at}: bad bug_when {}", c.bug_when);
+                        if let Some(b) = &c.bug {
+                            site_ok(b, &at);
+                        }
+                    }
                 }
             }
         }
@@ -223,6 +342,12 @@ impl Registry {
                 for s in &f.sig {
                     if let Some(b) = &s.bug {
                         out.push((b.clone(), format!("{kind} {}({})", f.name, s.args.join(", "))));
+                    }
+                    for c in &s.check {
+                        if let Some(b) = &c.bug {
+                            let at = format!("{kind} {}({}) arg {} fails {} [{}]", f.name, s.args.join(", "), c.arg, c.requires, c.bug_when);
+                            out.push((b.clone(), at));
+                        }
                     }
                 }
             }
@@ -337,13 +462,23 @@ pub struct Schema {
     pub cols: Vec<(String, Ty)>,
     /// Whether column order is defined (after `fields`/`stats`); otherwise compare as a set.
     pub ordered: bool,
-    /// Output of a global (no `by`) stats, carried through eval/fields. See bug `stats-then-count`.
+    /// Output of a global (no `by`) stats, or of `where false`, carried through eval/fields.
+    /// See bugs `stats-then-count` and `dc-not-null-type-mismatch`.
     pub global_agg: bool,
+    /// Value sets per column; a missing entry means `Vals::Top`.
+    pub vals: BTreeMap<String, Vals>,
+    /// Every fixture row is still present (no filter or aggregation yet), so each value in an
+    /// `Exact` set definitely reaches the next command, and there is at least one row.
+    pub all_rows: bool,
 }
 
 impl Schema {
     pub fn get(&self, n: &str) -> Option<Ty> {
         self.cols.iter().find(|(c, _)| c == n).map(|(_, t)| *t)
+    }
+
+    pub fn vals(&self, n: &str) -> Vals {
+        self.vals.get(n).cloned().unwrap_or(Vals::Top)
     }
 
     pub fn matches(&self, observed: &[(String, String)]) -> bool {
@@ -361,21 +496,85 @@ impl Schema {
 /// Registry facts a query relies on, used to classify its outcome. Vectors hold bug ids.
 #[derive(Default, Debug, Clone)]
 pub struct Facts {
+    /// Bugs where the engine accepts what the spec rejects.
     pub lenient: Vec<String>,
+    /// Bugs where the engine 5xx's.
     pub crash: Vec<String>,
+    /// Bugs where the engine 4xx's on what the spec accepts.
+    pub rejects: Vec<String>,
+    /// Bugs whose effect the spec doesn't model (wrong values, names or types): any outcome is
+    /// attributed to them.
+    pub other: Vec<String>,
     pub may_fail: bool,
 }
 
 impl Facts {
     pub fn hit(&mut self, reg: &Registry, bug: &str) {
-        let v = if reg.bugs[bug].kind == "lenient" { &mut self.lenient } else { &mut self.crash };
+        let v = match reg.bugs[bug].kind.as_str() {
+            "lenient" => &mut self.lenient,
+            "wrong-rejection" => &mut self.rejects,
+            "server-error" => &mut self.crash,
+            _ => &mut self.other,
+        };
         if !v.iter().any(|b| b == bug) {
             v.push(bug.to_string());
         }
     }
 
     pub fn bugs(&self) -> impl Iterator<Item = &String> {
-        self.lenient.iter().chain(&self.crash)
+        self.lenient.iter().chain(&self.crash).chain(&self.rejects).chain(&self.other)
+    }
+}
+
+/// Where an expression sits, for value checks.
+#[derive(Clone, Copy, Default, Debug)]
+pub struct Ctx {
+    /// Inside a `where` condition.
+    pub filter: bool,
+    /// Under `and`/`or`, which may short-circuit, so an argument isn't definitely evaluated.
+    pub guarded: bool,
+}
+
+/// No field references anywhere: the engine may constant-fold it at plan time.
+pub fn is_const(e: &Expr) -> bool {
+    match e {
+        Expr::Field(_) => false,
+        Expr::Call(_, args) => args.iter().all(is_const),
+        _ => true,
+    }
+}
+
+/// Value set of an expression: exact for literals and plain field references, else Top.
+pub fn vals_of(e: &Expr, env: &Schema) -> Vals {
+    match e {
+        Expr::Field(n) => env.vals(n),
+        Expr::Int(i) => Vals::Exact(vec![V::I(*i)]),
+        Expr::Double(d) => Vals::Exact(vec![V::F(d.parse().unwrap())]),
+        Expr::Str(s) => Vals::Exact(vec![V::S(s.clone())]),
+        Expr::Bool(b) => Vals::Exact(vec![V::B(*b)]),
+        Expr::Call(..) => Vals::Top,
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Verdict {
+    /// Every value satisfies the check.
+    Valid,
+    /// A violating value definitely reaches the call.
+    Invalid,
+    /// It might, or the spec can't tell.
+    Maybe,
+}
+
+pub fn judge(c: &Check, arg: &Expr, env: &Schema, ctx: Ctx) -> Verdict {
+    let Vals::Exact(vs) = vals_of(arg, env) else { return Verdict::Maybe };
+    let tris: Vec<Tri> = vs.iter().map(|v| pred(&c.requires, v)).collect();
+    if tris.iter().all(|t| *t == Tri::Yes) {
+        Verdict::Valid
+    } else if tris.contains(&Tri::No) && env.all_rows && !ctx.guarded {
+        Verdict::Invalid
+    } else {
+        Verdict::Maybe
     }
 }
 
@@ -385,6 +584,7 @@ pub fn type_expr(
     reg: &Registry,
     funcs: &BTreeMap<String, Func>,
     facts: &mut Facts,
+    ctx: Ctx,
 ) -> Result<Ty, String> {
     match e {
         Expr::Field(n) => env.get(n).ok_or_else(|| format!("unknown field {n}")),
@@ -394,7 +594,11 @@ pub fn type_expr(
         Expr::Bool(_) => Ok(Ty::Bool),
         Expr::Call(name, args) => {
             let f = funcs.get(name).ok_or_else(|| format!("unknown function {name}"))?;
-            let tys = args.iter().map(|a| type_expr(a, env, reg, funcs, facts)).collect::<Result<Vec<_>, _>>()?;
+            let inner = Ctx { guarded: ctx.guarded || matches!(name.as_str(), "and" | "or"), ..ctx };
+            let tys = args
+                .iter()
+                .map(|a| type_expr(a, env, reg, funcs, facts, inner))
+                .collect::<Result<Vec<_>, _>>()?;
             let sig = f
                 .sig
                 .iter()
@@ -406,17 +610,43 @@ pub fn type_expr(
                 facts.hit(reg, b);
             }
             facts.may_fail |= sig.may_fail;
+            for c in &sig.check {
+                let a = &args[c.arg];
+                let v = judge(c, a, env, ctx);
+                if v == Verdict::Valid {
+                    continue;
+                }
+                let applies = match c.bug_when.as_str() {
+                    "constant" => is_const(a),
+                    "filter" => ctx.filter,
+                    _ => true,
+                };
+                if let (Some(b), true) = (&c.bug, applies) {
+                    facts.hit(reg, b);
+                }
+                if c.on_invalid == "reject-4xx" {
+                    match v {
+                        Verdict::Invalid => return Err(format!("{name}: argument {} fails {}", c.arg, c.requires)),
+                        _ => facts.may_fail = true,
+                    }
+                }
+            }
             Ok(sig.ret(&tys))
         }
     }
 }
 
-/// Schema transfer for one command. `Err` means the spec says the query is ill-typed.
+/// Schema transfer for one command. `Err` means the spec predicts a 4xx (ill-typed, or a
+/// `reject-4xx` check that definitely fails).
 pub fn step(cmd: &Cmd, env: &Schema, reg: &Registry, facts: &mut Facts) -> Result<Schema, String> {
     let need = |n: &str| env.get(n).ok_or_else(|| format!("unknown field {n}"));
+    let plain = Ctx::default();
     match cmd {
-        Cmd::Where(e) => match type_expr(e, env, reg, &reg.functions, facts)? {
-            Ty::Bool => Ok(Schema { global_agg: false, ..env.clone() }),
+        Cmd::Where(e) => match type_expr(e, env, reg, &reg.functions, facts, Ctx { filter: true, ..plain })? {
+            // Filtering keeps value sets as upper bounds but drops the guarantee that they occur.
+            // A literal `where false` folds to an empty Values, which trips stats-then-count like a
+            // global stats does, so it sets global_agg.
+            Ty::Bool => Ok(Schema { global_agg: matches!(e, Expr::Bool(false)), all_rows: false, ..env.clone() }),
             t => {
                 facts.hit(reg, "logical-non-boolean");
                 Err(format!("where condition is {}", t.wire()))
@@ -425,17 +655,22 @@ pub fn step(cmd: &Cmd, env: &Schema, reg: &Registry, facts: &mut Facts) -> Resul
         Cmd::Eval(asg) => {
             let mut out = env.clone();
             for (n, e) in asg {
-                let t = type_expr(e, &out, reg, &reg.functions, facts)?;
+                if matches!(e, Expr::Field(f) if f == n) {
+                    facts.hit(reg, "eval-self-assign-rename");
+                }
+                let t = type_expr(e, &out, reg, &reg.functions, facts, plain)?;
+                let v = vals_of(e, &out);
                 // Overwriting an existing column moves it to the end.
                 out.cols.retain(|(c, _)| c != n);
                 out.cols.push((n.clone(), t));
+                out.vals.insert(n.clone(), v);
             }
             Ok(out)
         }
         Cmd::Stats(aggs, by) => {
             let mut cols = vec![];
             for (e, alias) in aggs {
-                cols.push((alias.clone(), type_expr(e, env, reg, &reg.aggregations, facts)?));
+                cols.push((alias.clone(), type_expr(e, env, reg, &reg.aggregations, facts, plain)?));
             }
             for b in by {
                 cols.push((b.clone(), need(b)?));
@@ -444,7 +679,23 @@ pub fn step(cmd: &Cmd, env: &Schema, reg: &Registry, facts: &mut Facts) -> Resul
             if env.global_agg && by.is_empty() && zero_arg {
                 facts.hit(reg, "stats-then-count");
             }
-            Ok(Schema { cols, ordered: true, global_agg: by.is_empty() })
+            // NOT NULL inputs: a constant eval column (a single-literal value set) or any column
+            // after a global stats.
+            let not_null = |e: &Expr| match e {
+                Expr::Field(n) => env.global_agg || matches!(env.vals(n), Vals::Exact(v) if v.len() == 1),
+                _ => false,
+            };
+            let dc_not_null = aggs.iter().any(|(e, _)| matches!(e, Expr::Call(f, a) if f == "dc" && a.iter().any(not_null)));
+            if dc_not_null && aggs.len() >= 2 {
+                facts.hit(reg, "dc-not-null-type-mismatch");
+            }
+            let calls: Vec<String> = aggs.iter().map(|(e, _)| format!("{e:?}")).collect();
+            if calls.iter().enumerate().any(|(i, c)| calls[..i].contains(c)) {
+                facts.hit(reg, "stats-duplicate-agg-alias");
+            }
+            // Group keys keep their (upper-bound) value sets; aggregate outputs are unknown.
+            let vals = by.iter().map(|b| (b.clone(), env.vals(b))).collect();
+            Ok(Schema { cols, ordered: true, global_agg: by.is_empty(), vals, all_rows: false })
         }
         Cmd::Sort(keys) => {
             for (k, _) in keys {
@@ -454,7 +705,7 @@ pub fn step(cmd: &Cmd, env: &Schema, reg: &Registry, facts: &mut Facts) -> Resul
         }
         Cmd::Fields(fs) => {
             let cols = fs.iter().map(|f| Ok((f.clone(), need(f)?))).collect::<Result<_, String>>()?;
-            Ok(Schema { cols, ordered: true, global_agg: env.global_agg })
+            Ok(Schema { cols, ordered: true, ..env.clone() })
         }
     }
 }
@@ -469,4 +720,79 @@ pub fn check(p: &Pipeline, source: &Schema) -> (Result<Schema, String>, Facts) {
         }
     }
     (Ok(env), facts)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn predicates_are_three_valued() {
+        let s = |x: &str| V::S(x.into());
+        for (p, v, want) in [
+            ("numeric-string", s("42"), Tri::Yes),
+            ("numeric-string", s("-3.5"), Tri::Yes),
+            ("numeric-string", s("abc"), Tri::No),
+            ("numeric-string", s(""), Tri::No),
+            ("numeric-string", s(" 12"), Tri::Unknown), // engine parser quirks stay unpredicted
+            ("numeric-string", s("1e3"), Tri::Unknown),
+            ("nonneg", V::I(0), Tri::Yes),
+            ("nonneg", V::I(-1), Tri::No),
+            ("timestamp-string", s("2024-01-01 00:00:00"), Tri::Yes),
+            ("timestamp-string", s("x"), Tri::No),
+            ("timestamp-string", s("2024-01-01"), Tri::Unknown),
+        ] {
+            assert_eq!(pred(p, &v), want, "{p}({v:?})");
+        }
+    }
+
+    fn verdict(q: &[Cmd]) -> (Result<Schema, String>, Facts) {
+        let reg = Registry::default_root();
+        let p = Pipeline { index: ppl::INDEX.into(), cmds: q.to_vec(), reg: &reg };
+        check(&p, &ppl::source_schema())
+    }
+
+    fn call(f: &str, args: Vec<Expr>) -> Expr {
+        Expr::Call(f.into(), args)
+    }
+
+    #[test]
+    fn checks_predict_definite_and_maybe_outcomes() {
+        let sub = |len: i64| call("substring", vec![Expr::Field("k".into()), Expr::Int(1), Expr::Int(len)]);
+        let ev = |e: Expr| Cmd::Eval(vec![("x".into(), e)]);
+        let filter = Cmd::Where(call("gt", vec![Expr::Field("i".into()), Expr::Int(100)]));
+
+        // reject-4xx with a definitely-invalid constant on all rows: spec predicts 4xx, bug site hit.
+        let (r, f) = verdict(&[ev(sub(-1))]);
+        assert!(r.is_err() && f.crash == ["substring-negative-length"] && !f.may_fail);
+        // Valid constant: no uncertainty at all.
+        let (r, f) = verdict(&[ev(sub(2))]);
+        assert!(r.is_ok() && f.crash.is_empty() && !f.may_fail);
+        // After a filter the rows may be gone: 4xx becomes a maybe.
+        let (r, f) = verdict(&[filter.clone(), ev(sub(-1))]);
+        assert!(r.is_ok() && f.may_fail);
+
+        // null-row coercion: field k holds non-numeric strings, kn only numeric ones. Neither changes
+        // the predicted outcome; only floor on a constant hits the fold bug.
+        let plus = |a: Expr| call("add", vec![a, Expr::Int(1)]);
+        for e in [plus(Expr::Field("k".into())), plus(Expr::Field("kn".into())), plus(Expr::Str("x".into()))] {
+            let (r, f) = verdict(&[ev(e)]);
+            assert!(r.is_ok() && f.bugs().next().is_none() && !f.may_fail);
+        }
+        let (_, f) = verdict(&[ev(call("floor", vec![Expr::Str("x".into())]))]);
+        assert_eq!(f.rejects, ["string-literal-fold-throws"]);
+        let (_, f) = verdict(&[ev(call("floor", vec![Expr::Field("k".into())]))]);
+        assert!(f.rejects.is_empty());
+
+        // Invalid timestamp string: a definite reject-4xx, and its 5xx bug site is hit in any context.
+        let cmp = call("gt", vec![Expr::Field("ts".into()), Expr::Str("x".into())]);
+        for c in [ev(cmp.clone()), Cmd::Where(cmp)] {
+            let (r, f) = verdict(&[c]);
+            assert!(r.is_err() && f.crash == ["timestamp-string-runtime"]);
+        }
+        // A valid one is clean.
+        let ok = call("gt", vec![Expr::Field("ts".into()), Expr::Str("2024-01-01 00:00:00".into())]);
+        let (r, f) = verdict(&[Cmd::Where(ok)]);
+        assert!(r.is_ok() && f.bugs().next().is_none() && !f.may_fail);
+    }
 }

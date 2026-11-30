@@ -8,4 +8,11 @@ returns = "double"
 [[sig]]
 args = ["string"]
 returns = "double"
-may_fail = true
+[[sig.check]]
+arg = 0
+requires = "numeric-string"
+on_invalid = "null-row"
+[[sig]]
+args = ["timestamp"]
+returns = "double"
+bug = "cast-timestamp-to-number"
