@@ -96,12 +96,20 @@ To bring an area into the spec (e.g. "array fields"):
 
 ## Layout
 
-- `src/lib.rs`: types, registry loading and validation, pipeline AST and rendering, and the typing judgment (`step` = per-command schema transfer, plus the code sites).
-- `src/ppl.rs`: fixture index, HTTP client, plugin-commit lookup.
+Terms are defined in `GLOSSARY.md`.
+
+- `src/ty.rs`: column types, argument classes, value sets and value predicates.
+- `src/registry.rs`: registry records (closed name sets are enums), loading and cross-validation, code sites.
+- `src/ppl.rs`: the query AST (`Query`, `Cmd`, `Expr`) and rendering to PPL text.
+- `src/spec.rs`: the typing judgment (`step` = per-command schema transfer) and `predict`. Never sees the engine.
+- `src/outcome.rs`: observations, buckets, and `Prediction::classify`.
+- `src/fixture.rs`: the fixture index's mappings and documents, and its source schema.
+- `src/client.rs`: engine I/O (create an index, run a query).
+- `src/records.rs`: the repro ledger and survey records, plugin-commit lookup.
 - `src/bin/report.rs`: the markdown report and the `gaps` subcommand.
-- `tests/typing.rs`: the generator (biased toward well-typed; the spec judges independently), the classifier, and both tests.
+- `tests/typing.rs`: the generator (biased toward well-typed; the spec judges independently) and both tests.
 - `node.sh`, `sql/` (submodule), `node/` (gitignored): the harness's own cluster.
 - `ledger/repros.jsonl`: repro outcomes per plugin commit.
 
-Adding a command: add a `Cmd` variant, its rendering, its `step` rule and its name in `COMMANDS` (all in `lib.rs`), plus a generator arm in `command()`.
-Adding a field type: extend `Ty` and `ppl::FIELDS`.
+Adding a command: add a `Cmd` variant, its rendering (`ppl.rs`), its `step` rule and its name in `COMMANDS` (`spec.rs`), plus a generator arm in `command()`. A rule that hits a bug gets a `CodeSite` variant (`registry.rs`).
+Adding a field type: extend `Ty` and `fixture::FIELDS`.

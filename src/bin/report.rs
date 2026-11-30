@@ -3,65 +3,50 @@
 //!   cargo run --bin report [-- --survey <survey.jsonl>]   bug/family status (default survey: $PPL_SURVEY)
 //!   cargo run --bin report -- gaps [<ppl docs dir>]        documented functions/commands not in the registry
 
-use ppl_hegel::{Bug, COMMANDS, Registry};
-use serde_json::Value;
+use ppl_hegel::records::{History, Ledger, SurveyRecord};
+use ppl_hegel::registry::{Bug, Registry, Triage};
+use ppl_hegel::spec::COMMANDS;
 use std::collections::{BTreeMap, BTreeSet};
 use std::{fs, path::Path};
 
-fn jsonl(path: &Path) -> Vec<Value> {
-    fs::read_to_string(path)
-        .map(|s| s.lines().filter_map(|l| serde_json::from_str(l).ok()).collect())
-        .unwrap_or_default()
-}
-
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    let reg = Registry::default_root();
+    let reg = Registry::global();
     if args.first().map(String::as_str) == Some("gaps") {
         let home = std::env::var("HOME").unwrap();
         let docs = args.get(1).cloned().unwrap_or(format!("{home}/workplace/sql/docs/user/ppl"));
-        return gaps(&reg, Path::new(&docs));
+        return gaps(reg, Path::new(&docs));
     }
     let survey = args
         .windows(2)
         .find(|w| w[0] == "--survey")
         .map(|w| w[1].clone())
         .or_else(|| std::env::var("PPL_SURVEY").ok());
-    status(&reg, survey.as_deref());
+    status(reg, survey.as_deref());
 }
 
 fn gh(b: &Bug) -> String {
     if b.gh.is_empty() { "**none**".into() } else { b.gh.iter().map(|n| format!("#{n}")).collect::<Vec<_>>().join(" ") }
 }
 
-/// Per bug: (first commit where the repro matched, commit where it stopped matching, latest state).
-fn ledger_view(rows: &[Value], bug: &str) -> (String, String, String) {
-    // Collapse rows to one verdict per (commit, run): matched iff every repro of the bug matched.
-    let mut runs: Vec<(u64, String, bool)> = vec![];
-    for r in rows.iter().filter(|r| r["bug"] == bug) {
-        let (ts, c, m) = (r["ts"].as_u64().unwrap_or(0), r["commit"].as_str().unwrap_or("?").to_string(), r["matched"] == true);
-        match runs.last_mut() {
-            Some((t, lc, lm)) if *lc == c && ts.abs_diff(*t) < 600 => *lm &= m,
-            _ => runs.push((ts, c, m)),
-        }
-    }
-    let first = runs.iter().find(|r| r.2).map(|r| r.1.clone()).unwrap_or("—".into());
-    let fixed = runs
-        .windows(2)
-        .find(|w| w[0].2 && !w[1].2)
-        .map(|w| w[1].1.clone())
-        .unwrap_or("—".into());
-    let last = runs.last().map(|r| format!("{} @{}", if r.2 { "reproduces" } else { "**changed**" }, r.1)).unwrap_or("—".into());
-    (first, fixed, last)
+/// (first seen, fixed at, latest state) as table cells.
+fn history_cells(h: &History) -> (String, String, String) {
+    let dash = || "—".to_string();
+    let latest = h
+        .latest
+        .as_ref()
+        .map(|(c, ok)| format!("{} @{c}", if *ok { "reproduces" } else { "**changed**" }))
+        .unwrap_or_else(dash);
+    (h.first_seen.clone().unwrap_or_else(dash), h.fixed_at.clone().unwrap_or_else(dash), latest)
 }
 
 fn status(reg: &Registry, survey: Option<&str>) {
-    let ledger = jsonl(&Path::new(env!("CARGO_MANIFEST_DIR")).join("ledger/repros.jsonl"));
-    let cases = survey.map(|p| jsonl(Path::new(p))).unwrap_or_default();
+    let ledger = Ledger::load(Ledger::default_path());
+    let cases = survey.map(|p| SurveyRecord::load_all(Path::new(p))).unwrap_or_default();
     let mut hits: BTreeMap<&str, usize> = BTreeMap::new();
     for c in &cases {
-        for b in c["bugs"].as_array().into_iter().flatten() {
-            *hits.entry(b.as_str().unwrap_or("")).or_default() += 1;
+        for b in &c.bugs {
+            *hits.entry(b).or_default() += 1;
         }
     }
     let mut sites: BTreeMap<String, Vec<String>> = BTreeMap::new();
@@ -73,9 +58,9 @@ fn status(reg: &Registry, survey: Option<&str>) {
 
     println!("# ppl-hegel bug registry report\n");
     if let Some(p) = survey {
-        println!("Survey: `{p}`, {} cases. Repro ledger: {} rows.\n", cases.len(), ledger.len());
+        println!("Survey: `{p}`, {} cases. Repro ledger: {} rows.\n", cases.len(), ledger.rows().len());
     } else {
-        println!("No survey given (`--survey <file>` or `$PPL_SURVEY`). Repro ledger: {} rows.\n", ledger.len());
+        println!("No survey given (`--survey <file>` or `$PPL_SURVEY`). Repro ledger: {} rows.\n", ledger.rows().len());
     }
 
     println!("## Families\n");
@@ -111,7 +96,7 @@ fn status(reg: &Registry, survey: Option<&str>) {
     let mut bugs: Vec<&Bug> = reg.bugs.values().collect();
     bugs.sort_by_key(|b| (sev(b), std::cmp::Reverse(hit(b)), b.id.clone()));
     for b in &bugs {
-        let (first, fixed, last) = ledger_view(&ledger, &b.id);
+        let (first, fixed, last) = history_cells(&ledger.history(&b.id));
         println!(
             "| `{}` {} | {} ({}) | {} | {} | {} | {} | {} | {first} | {fixed} | {last} |",
             b.id,
@@ -132,12 +117,12 @@ fn status(reg: &Registry, survey: Option<&str>) {
             println!("- {title}: {}", xs.iter().map(|b| format!("`{}`", b.id)).collect::<Vec<_>>().join(", "));
         }
     };
-    list("No GH issue (confirmed)", bugs.iter().filter(|b| b.gh.is_empty() && b.triage == "confirmed").collect());
-    list("Needs a decision on intent", bugs.iter().filter(|b| b.triage == "needs-decision").collect());
+    list("No GH issue (confirmed)", bugs.iter().filter(|b| b.gh.is_empty() && b.triage == Triage::Confirmed).collect());
+    list("Needs a decision on intent", bugs.iter().filter(|b| b.triage == Triage::NeedsDecision).collect());
     list("No repro", bugs.iter().filter(|b| b.repro.is_empty()).collect());
     list(
         "Latest repro run changed (fixed? update the record)",
-        bugs.iter().filter(|b| ledger_view(&ledger, &b.id).2.contains("changed")).collect(),
+        bugs.iter().filter(|b| ledger.history(&b.id).latest.is_some_and(|(_, ok)| !ok)).collect(),
     );
     let orphans: BTreeSet<&String> = sites.keys().filter(|b| !reg.bugs.contains_key(*b)).collect();
     if !orphans.is_empty() {
@@ -148,7 +133,7 @@ fn status(reg: &Registry, survey: Option<&str>) {
         println!("\n## Survey outcomes\n");
         let mut buckets: BTreeMap<&str, usize> = BTreeMap::new();
         for c in &cases {
-            *buckets.entry(c["bucket"].as_str().unwrap_or("?")).or_default() += 1;
+            *buckets.entry(c.outcome.label()).or_default() += 1;
         }
         println!("| bucket | cases | share |\n|---|---|---|");
         for (b, n) in &buckets {
@@ -156,9 +141,9 @@ fn status(reg: &Registry, survey: Option<&str>) {
         }
         println!("\n### Unregistered findings (grouped, normalized message)\n");
         let mut groups: BTreeMap<String, (usize, String)> = BTreeMap::new();
-        for c in cases.iter().filter(|c| c["finding"].is_string()) {
-            let key = normalize(c["finding"].as_str().unwrap());
-            let q = c["query"].as_str().unwrap_or("").to_string();
+        for (c, finding) in cases.iter().flat_map(|c| c.outcome.findings().map(move |f| (c, f))) {
+            let key = normalize(finding);
+            let q = c.query.clone();
             let e = groups.entry(key).or_insert((0, q.clone()));
             e.0 += 1;
             if q.len() < e.1.len() {

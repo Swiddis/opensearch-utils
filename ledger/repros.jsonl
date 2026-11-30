@@ -105,3 +105,6 @@
 {"bug":"string-literal-fold-throws","commit":"c154e4064","expect":"4xx","got":"4xx","matched":true,"query":"source=ppl_hegel | eval x = ceil('x') | fields x","ts":1796065790}
 {"bug":"substring-negative-length","commit":"c154e4064","expect":"5xx","got":"5xx","matched":true,"query":"source=ppl_hegel | eval x = substring(k, 1, -1) | fields x","ts":1796065790}
 {"bug":"timestamp-string-runtime","commit":"c154e4064","expect":"5xx","got":"5xx","matched":true,"query":"source=ppl_hegel | where ts > 'x'","ts":1796065790}
+{"bug":"string-literal-fold-throws","commit":"c154e4064","expect":"4xx","got":"4xx","matched":true,"query":"source=ppl_hegel | eval x = ceil(abs('x')) | fields x","ts":1796076556}
+{"bug":"sort-text-with-computed-key","commit":"c154e4064","expect":"4xx","got":"4xx","matched":true,"query":"source=ppl_hegel | eval e2 = abs(i) | sort t, e2","ts":1796076646}
+{"bug":"sort-text-with-computed-key","commit":"c154e4064","expect":"4xx","got":"4xx","matched":true,"query":"source=ppl_hegel | eval e2 = floor(d) | sort t, e2 | fields t","ts":1796076646}

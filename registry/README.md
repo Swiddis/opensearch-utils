@@ -1,7 +1,7 @@
 # Registry reference
 
 The registry is the spec's data: what each function accepts and returns, what it does with bad
-values, and which known bugs the engine shows where. `src/lib.rs` loads and cross-validates it,
+values, and which known bugs the engine shows where. `src/registry.rs` loads and cross-validates it,
 and any unknown key, predicate or bug id panics with the offending file.
 
 ```
@@ -31,6 +31,7 @@ In particular, nothing below ever asserts that a cell *is* null.
 
 ```toml
 template = "({0} + {1})"   # optional; how a call renders. Default: name({0}, {1}, ...)
+fold_bug = "<id>"          # optional; see "fold_bug"
 
 [[sig]]                    # one block per signature; order matters (first match wins)
 args = ["numeric", "string"]
@@ -139,7 +140,7 @@ bug = "string-literal-fold-throws"   # kind wrong-rejection: the engine 4xx's
 bug_when = "constant"
 ```
 
-To add a predicate, add its name to `PREDICATES` and a case to `pred()` in `src/lib.rs`. Keep it
+To add a predicate, add a `Predicate` variant and a case to `pred()` in `src/ty.rs`. Keep it
 three-valued.
 
 ### `may_fail`
@@ -148,6 +149,12 @@ three-valued.
 conditions that aren't a property of one argument's values. Today that's only overflow in integral
 `+ - *` and huge `round` scales. Prefer a check whenever the condition is about an argument's
 values: a check predicts definite outcomes, while `may_fail` only tolerates them.
+
+### `fold_bug`
+
+For functions the engine constant-folds at plan time (floor, ceil). When every argument of the
+call is constant, any `null-row` check anywhere inside those arguments that isn't definitely valid
+hits this bug, so `ceil(abs('x'))` is attributed to it even though `abs` alone would yield null.
 
 ## Bug record (`bugs/<id>.toml`)
 
@@ -165,8 +172,8 @@ expect = "4xx"             # optional; outcome class today. Default from kind:
                            # lenient -> 200, wrong-rejection -> 4xx, otherwise 5xx
 ```
 
-- **Sites** are the places a bug can fire: signature `bug`s, check `bug`s, and `CODE_SITES` in
-  `src/lib.rs` for rules that live in `step()` (e.g. "stats of only `count()` after a global
+- **Sites** are the places a bug can fire: signature `bug`s, check `bug`s, and `CodeSite` in
+  `src/registry.rs` for rules that live in `step()` (e.g. "stats of only `count()` after a global
   stats"). Every kind except `nondeterministic` and `bad-error` can have sites. A bug with no site
   is repro-only, which is fine for shapes too specific to model; see `stacked-stats-dc-planner`.
 - **Repros** must be safe to rerun: no query that hangs or exhausts the node. The client gives up
@@ -178,7 +185,7 @@ expect = "4xx"             # optional; outcome class today. Default from kind:
 
 ## Fixture
 
-`src/ppl.rs`: one index, `ppl_hegel`, with `k` keyword, `kn` keyword (only numeric-looking strings),
+`src/fixture.rs`: one index, `ppl_hegel`, with `k` keyword, `kn` keyword (only numeric-looking strings),
 `t` text, `i` integer, `l` long, `d` double, `b` boolean and `ts` date, over 7 docs that include
 nulls, missing fields, 0, negatives and 1e10. The value sets the checks use are read off the same
 docs, so they can't drift.

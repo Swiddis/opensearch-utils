@@ -1,161 +1,98 @@
-//! OpenSearch client: fixture index and PPL execution.
+//! The PPL query model: expressions, commands, and rendering to PPL text.
 
-use crate::{Schema, Ty, V, Vals};
-use serde_json::{Value, json};
+use crate::registry::Registry;
+use std::fmt;
 
-pub const INDEX: &str = "ppl_hegel";
-
-/// e.g. `https://admin:admin@localhost:9200` for a security-enabled dev cluster.
-pub fn url() -> String {
-    std::env::var("PPL_URL").unwrap_or_else(|_| "http://localhost:9277".into()) // ./node.sh default
+#[derive(Clone, Debug)]
+pub enum Expr {
+    Field(String),
+    Int(i64),
+    Double(String),
+    Str(String),
+    Bool(bool),
+    Call(String, Vec<Expr>),
 }
 
-/// Client-side request timeout in seconds (`PPL_TIMEOUT`, default 20). Some generated queries make
-/// the planner loop until the server's 5-minute query timeout; this keeps one from stalling a run.
-fn timeout() -> std::time::Duration {
-    let secs = std::env::var("PPL_TIMEOUT").ok().and_then(|s| s.parse().ok()).unwrap_or(20);
-    std::time::Duration::from_secs(secs)
+#[derive(Clone, Debug)]
+pub enum Cmd {
+    Where(Expr),
+    Eval(Vec<(String, Expr)>),
+    /// (aggregation call, alias), group-by fields
+    Stats(Vec<(Expr, String)>, Vec<String>),
+    Sort(Vec<(String, bool)>),
+    Fields(Vec<String>),
 }
 
-/// Accepts invalid certs: this only ever targets local dev clusters with self-signed certs.
-fn agent() -> &'static ureq::Agent {
-    static A: std::sync::OnceLock<ureq::Agent> = std::sync::OnceLock::new();
-    A.get_or_init(|| {
-        let tls = native_tls::TlsConnector::builder().danger_accept_invalid_certs(true).build().unwrap();
-        ureq::AgentBuilder::new().tls_connector(std::sync::Arc::new(tls)).timeout(timeout()).build()
-    })
+#[derive(Clone, Debug)]
+pub struct Query {
+    pub index: String,
+    pub cmds: Vec<Cmd>,
 }
 
-/// Fixture field -> OpenSearch mapping type, PPL type.
-pub const FIELDS: &[(&str, &str, Ty)] = &[
-    ("k", "keyword", Ty::Str),
-    ("kn", "keyword", Ty::Str), // only numeric-looking strings: valid string->number coercions
-    ("t", "text", Ty::Str),
-    ("i", "integer", Ty::Int),
-    ("l", "long", Ty::Bigint),
-    ("d", "double", Ty::Double),
-    ("b", "boolean", Ty::Bool),
-    ("ts", "date", Ty::Ts),
-];
-
-/// Fixture documents. Values include nulls, missing fields, zeros, negatives and 1e10.
-fn docs() -> Vec<Value> {
-    vec![
-        json!({"k":"a","kn":"42","t":"x complete 12 ms","i":1,"l":2,"d":1.5,"b":true,"ts":"2024-01-01T00:00:00Z"}),
-        json!({"k":"b","kn":"-7","t":"done complete 7 ms","i":0,"l":-3,"d":0.0,"b":false,"ts":"2024-01-02T12:30:00Z"}),
-        json!({"k":"a","kn":"3.5","t":"no match here","i":-5,"l":10000000000i64,"d":-2.25,"b":true,"ts":"2023-12-31T23:59:59Z"}),
-        json!({"k":"","kn":"0","t":"","i":7,"l":0,"d":1e10,"b":false,"ts":"2024-06-01T00:00:00Z"}),
-        json!({"k":"complete","kn":null,"t":"complete","i":null,"l":null,"d":null,"b":null,"ts":null}),
-        json!({"k":"c"}),
-        json!({"i":3,"d":3.0}),
-    ]
-}
-
-/// Exact non-null value sets per column, read off `docs()`. Dates stay Top (no predicate uses them).
-fn source_vals() -> std::collections::BTreeMap<String, Vals> {
-    let docs = docs();
-    FIELDS
-        .iter()
-        .filter(|(_, m, _)| *m != "date")
-        .map(|(n, _, _)| {
-            let vs = docs
+/// Renders calls through their registry `template`, if any.
+fn render_expr(e: &Expr, f: &mut String) {
+    match e {
+        Expr::Field(n) => f.push_str(n),
+        Expr::Int(i) => f.push_str(&i.to_string()),
+        Expr::Double(d) => f.push_str(d),
+        Expr::Str(s) => f.push_str(&format!("'{s}'")),
+        Expr::Bool(b) => f.push_str(&b.to_string()),
+        Expr::Call(name, args) => {
+            let reg = Registry::global();
+            let func = reg.functions.get(name).or_else(|| reg.aggregations.get(name)).unwrap();
+            let args: Vec<String> = args
                 .iter()
-                .filter_map(|d| match &d[*n] {
-                    Value::String(s) => Some(V::S(s.clone())),
-                    Value::Bool(b) => Some(V::B(*b)),
-                    Value::Number(x) => Some(x.as_i64().map(V::I).unwrap_or_else(|| V::F(x.as_f64().unwrap()))),
-                    _ => None,
+                .map(|a| {
+                    let mut s = String::new();
+                    render_expr(a, &mut s);
+                    s
                 })
                 .collect();
-            (n.to_string(), Vals::Exact(vs))
-        })
-        .collect()
-}
-
-pub fn source_schema() -> Schema {
-    Schema {
-        cols: FIELDS.iter().map(|(n, _, t)| (n.to_string(), *t)).collect(),
-        ordered: false,
-        global_agg: false,
-        vals: source_vals(),
-        all_rows: true,
-    }
-}
-
-/// (Re)create the fixture index from `docs()`.
-pub fn create_fixture() {
-    let base = url();
-    let _ = agent().delete(&format!("{base}/{INDEX}")).call();
-    let props: serde_json::Map<String, Value> =
-        FIELDS.iter().map(|(n, m, _)| (n.to_string(), json!({ "type": m }))).collect();
-    agent().put(&format!("{base}/{INDEX}"))
-        .send_json(json!({ "mappings": { "properties": props } }))
-        .expect("create fixture index");
-    let mut bulk = String::new();
-    for d in docs() {
-        bulk += &format!("{}\n{d}\n", json!({"index": {"_index": INDEX}}));
-    }
-    agent().post(&format!("{base}/_bulk?refresh=true"))
-        .set("content-type", "application/x-ndjson")
-        .send_string(&bulk)
-        .expect("bulk load fixture");
-}
-
-#[derive(Debug)]
-pub enum Obs {
-    /// Column (name, wire type) pairs.
-    Ok(Vec<(String, String)>),
-    Err { status: u16, kind: String, msg: String },
-}
-
-impl Obs {
-    /// Outcome class: `200`, `4xx` or `5xx`.
-    pub fn class(&self) -> &'static str {
-        match self {
-            Obs::Ok(_) => "200",
-            Obs::Err { status: 500.., .. } => "5xx",
-            Obs::Err { .. } => "4xx",
+            match &func.template {
+                Some(t) => {
+                    let mut out = t.clone();
+                    for (i, a) in args.iter().enumerate() {
+                        out = out.replace(&format!("{{{i}}}"), a);
+                    }
+                    f.push_str(&out);
+                }
+                None => f.push_str(&format!("{name}({})", args.join(", "))),
+            }
         }
     }
 }
 
-/// Plugin commit for ledger rows: `PPL_COMMIT`, else `node/commit` written by `./node.sh plugin`.
-/// (`_cat/plugins` only exposes the version, not the commit.) Set PPL_COMMIT when pointing at
-/// any other cluster, or rows are skipped.
-pub fn commit() -> Option<String> {
-    std::env::var("PPL_COMMIT")
-        .ok()
-        .or_else(|| std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/node/commit")).ok())
-        .map(|s| s.trim().to_string())
-        .filter(|s| !s.is_empty())
-}
-
-pub fn now() -> u64 {
-    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs()
-}
-
-pub fn run(query: &str) -> Obs {
-    match agent().post(&format!("{}/_plugins/_ppl", url())).send_json(json!({ "query": query })) {
-        Ok(r) => {
-            let v: Value = r.into_json().expect("json response");
-            let cols = v["schema"]
-                .as_array()
-                .expect("schema")
-                .iter()
-                .map(|c| (c["name"].as_str().unwrap().to_string(), c["type"].as_str().unwrap().to_string()))
-                .collect();
-            Obs::Ok(cols)
+impl fmt::Display for Query {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let ex = |e: &Expr| {
+            let mut s = String::new();
+            render_expr(e, &mut s);
+            s
+        };
+        write!(f, "source={}", self.index)?;
+        for c in &self.cmds {
+            let s = match c {
+                Cmd::Where(e) => format!("where {}", ex(e)),
+                Cmd::Eval(asg) => format!(
+                    "eval {}",
+                    asg.iter().map(|(n, e)| format!("{n} = {}", ex(e))).collect::<Vec<_>>().join(", ")
+                ),
+                Cmd::Stats(aggs, by) => {
+                    let a: Vec<String> = aggs.iter().map(|(e, n)| format!("{} as {n}", ex(e))).collect();
+                    let mut s = format!("stats {}", a.join(", "));
+                    if !by.is_empty() {
+                        s += &format!(" by {}", by.join(", "));
+                    }
+                    s
+                }
+                Cmd::Sort(keys) => format!(
+                    "sort {}",
+                    keys.iter().map(|(k, asc)| if *asc { k.clone() } else { format!("-{k}") }).collect::<Vec<_>>().join(", ")
+                ),
+                Cmd::Fields(fs) => format!("fields {}", fs.join(", ")),
+            };
+            write!(f, " | {s}")?;
         }
-        Err(ureq::Error::Status(status, r)) => {
-            let v: Value = r.into_json().unwrap_or_default();
-            let e = &v["error"];
-            let msg = e["details"].as_str().or(e["reason"].as_str()).unwrap_or("").chars().take(300).collect();
-            Obs::Err { status, kind: e["type"].as_str().unwrap_or("").to_string(), msg }
-        }
-        // A client timeout counts as a server failure (class 5xx): the engine didn't answer.
-        Err(ureq::Error::Transport(t)) if t.to_string().contains("timed out") => {
-            Obs::Err { status: 504, kind: "ClientTimeout".into(), msg: format!("no response within {:?}", timeout()) }
-        }
-        Err(e) => panic!("transport error: {e}"),
+        Ok(())
     }
 }

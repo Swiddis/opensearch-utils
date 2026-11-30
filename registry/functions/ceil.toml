@@ -1,3 +1,5 @@
+fold_bug = "string-literal-fold-throws"
+
 [[sig]]
 args = ["numeric"]
 returns = "arg0"

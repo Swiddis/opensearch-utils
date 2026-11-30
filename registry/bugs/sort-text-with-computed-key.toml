@@ -1,0 +1,15 @@
+title = "sort on a text field plus a computed key: 400 'Text fields are not optimised for sorting'"
+family = "text-keyword"
+kind = "wrong-rejection"
+notes = """
+`sort t` alone works on a text field (no .keyword), and so does sorting by an eval'd function \
+column alone (`sort -e2`) or with a keyword field (`sort k, e2`). Combining a text field with a \
+function-computed key (`abs(i)`, `floor(d)`; not `i + 1`) pushes both into one OpenSearch sort, and \
+the shard rejects the text field: IllegalArgumentException (fielddata disabled), wrapped as a 400 \
+"background task failed". Splitting the sort (`sort e2 | sort t`) avoids it. Repro-only: the spec's \
+Schema has PPL types, not mapping types, so it can't tell text from keyword until Phase 2."""
+
+[[repro]]
+query = "source=ppl_hegel | eval e2 = abs(i) | sort t, e2"
+[[repro]]
+query = "source=ppl_hegel | eval e2 = floor(d) | sort t, e2 | fields t"

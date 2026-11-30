@@ -1,28 +1,26 @@
-//! Property: for any generated pipeline, the engine's outcome class (200 + schema / 4xx / 5xx)
+//! Property: for any generated query, the engine's outcome class (200 + schema / 4xx / 5xx)
 //! matches what the registry-driven spec predicts. Known bugs are classified, never skipped.
 //!
-//! PPL_SURVEY=<file>: don't stop at the first failure; append one JSON line per test case to
-//! <file> (bucket, bug ids hit, finding if any, query). `cargo run --bin report` aggregates it.
+//! PPL_SURVEY=<file>: don't stop at the first finding; append one `SurveyRecord` per test case to
+//! <file>. `cargo run --bin report` aggregates it.
 //! PPL_COMMIT=<sha>: plugin commit under test; when set, repro outcomes go to ledger/repros.jsonl.
 
 use hegel::TestCase;
 use hegel::generators::{self as gs, Collection};
-use ppl_hegel::ppl::{self, Obs};
-use ppl_hegel::{Cmd, Expr, Facts, Pipeline, Registry, Schema, Sig, Tri, Ty, Vals, check, pred, step, vals_of};
-use serde_json::json;
-use std::{io::Write, sync::OnceLock};
+use ppl_hegel::outcome::Obs;
+use ppl_hegel::ppl::{Cmd, Expr, Query};
+use ppl_hegel::records::{self, Ledger, SurveyRecord};
+use ppl_hegel::registry::{Registry, Returns, Sig};
+use ppl_hegel::spec::{Schema, predict, step, vals_of};
+use ppl_hegel::ty::{ArgClass, Predicate, Tri, Ty, Vals, pred};
+use ppl_hegel::{client, fixture};
+use std::sync::Once;
 
-fn append_jsonl(path: impl AsRef<std::path::Path>, v: serde_json::Value) {
-    let mut f = std::fs::OpenOptions::new().create(true).append(true).open(path).unwrap();
-    writeln!(f, "{v}").unwrap();
-}
-
-fn registry() -> &'static Registry {
-    static R: OnceLock<Registry> = OnceLock::new();
-    R.get_or_init(|| {
-        ppl::create_fixture();
-        Registry::default_root()
-    })
+/// Loads the fixture index once per test binary.
+fn setup() -> &'static Registry {
+    static S: Once = Once::new();
+    S.call_once(|| client::load(fixture::INDEX, &fixture::mappings(), &fixture::docs()));
+    Registry::global()
 }
 
 // ---------- generation (biased toward well-typed; the spec decides independently) ----------
@@ -41,7 +39,7 @@ const STRS: &[&str] = &["", "a", "x", "complete", " ms", "42", "-7", "3.5", "202
 
 /// A leaf of type `t` whose values all satisfy (`want = Yes`) or include a violation of
 /// (`want = No`) the predicate `requires`. None if the environment has no such leaf.
-fn leaf_where(tc: &TestCase, env: &Schema, t: Ty, requires: &str, want: Tri) -> Option<Expr> {
+fn leaf_where(tc: &TestCase, env: &Schema, t: Ty, requires: Predicate, want: Tri) -> Option<Expr> {
     let fits = |e: &Expr| match vals_of(e, env) {
         Vals::Exact(vs) if !vs.is_empty() => {
             let ts: Vec<Tri> = vs.iter().map(|v| pred(requires, v)).collect();
@@ -68,7 +66,7 @@ fn literal(tc: &TestCase, t: Ty) -> Option<Expr> {
 }
 
 fn leaf(tc: &TestCase, env: &Schema, want: Option<Ty>) -> Expr {
-    let want = want.unwrap_or_else(|| pick(tc, &Ty::ALL));
+    let want = want.unwrap_or_else(|| pick(tc, Ty::ALL));
     let mut opts: Vec<Expr> =
         env.cols.iter().filter(|(_, t)| *t == want).map(|(n, _)| Expr::Field(n.clone())).collect();
     opts.extend(literal(tc, want));
@@ -84,8 +82,8 @@ fn arg_types(tc: &TestCase, sig: &Sig, want: Option<Ty>) -> Vec<Ty> {
         .iter()
         .enumerate()
         .map(|(i, class)| match want {
-            Some(w) if i == 0 && sig.returns == "arg0" => w,
-            _ => pick(tc, &Ty::ALL.into_iter().filter(|t| t.in_class(class)).collect::<Vec<_>>()),
+            Some(w) if i == 0 && sig.returns == Returns::Arg0 => w,
+            _ => pick(tc, &Ty::ALL.iter().copied().filter(|t| class.admits(*t)).collect::<Vec<_>>()),
         })
         .collect()
 }
@@ -98,10 +96,10 @@ fn expr(tc: &TestCase, reg: &Registry, env: &Schema, want: Option<Ty>, depth: u3
             .functions
             .values()
             .flat_map(|f| f.sig.iter().map(move |s| (f.name.as_str(), s)))
-            .filter(|(_, s)| match want {
-                None => true,
-                Some(w) if s.returns == "arg0" => s.args.first().is_some_and(|c| w.in_class(c)),
-                Some(w) => Ty::parse(&s.returns) == Some(w),
+            .filter(|(_, s)| match (want, s.returns) {
+                (None, _) => true,
+                (Some(w), Returns::Arg0) => s.args.first().is_some_and(|c| c.admits(w)),
+                (Some(w), Returns::Is(t)) => t == w,
             })
             .collect();
         if !cands.is_empty() {
@@ -114,7 +112,7 @@ fn expr(tc: &TestCase, reg: &Registry, env: &Schema, want: Option<Ty>, depth: u3
                     let checked = sig.check.iter().find(|c| c.arg == i);
                     checked
                         .filter(|_| chance(tc, 0.5))
-                        .and_then(|c| leaf_where(tc, env, t, &c.requires, if chance(tc, 0.5) { Tri::Yes } else { Tri::No }))
+                        .and_then(|c| leaf_where(tc, env, t, c.requires, if chance(tc, 0.5) { Tri::Yes } else { Tri::No }))
                         .unwrap_or_else(|| expr(tc, reg, env, Some(t), depth - 1))
                 })
                 .collect();
@@ -135,8 +133,8 @@ fn names(tc: &TestCase, env: &Schema, min: usize, max: usize) -> Vec<String> {
     out
 }
 
-fn field(tc: &TestCase, env: &Schema, class: &str) -> Option<String> {
-    let fs: Vec<String> = env.cols.iter().filter(|(_, t)| t.in_class(class)).map(|(n, _)| n.clone()).collect();
+fn field(tc: &TestCase, env: &Schema, class: ArgClass) -> Option<String> {
+    let fs: Vec<String> = env.cols.iter().filter(|(_, t)| class.admits(*t)).map(|(n, _)| n.clone()).collect();
     (!fs.is_empty()).then(|| pick(tc, &fs))
 }
 
@@ -153,10 +151,10 @@ fn command(tc: &TestCase, reg: &Registry, env: &Schema, fresh: &mut u32) -> Cmd 
             let mut c = Collection::new(tc, 1, Some(2));
             while c.more() {
                 let n = if chance(tc, 0.2) { pick(tc, &env.cols).0 } else { name("e") };
-                let want = if chance(tc, 0.8) { Some(pick(tc, &Ty::ALL)) } else { None };
+                let want = if chance(tc, 0.8) { Some(pick(tc, Ty::ALL)) } else { None };
                 let e = expr(tc, reg, &env, want, depth);
                 // Keep the local env current so later assignments can reference earlier ones.
-                if let Ok(s) = step(&Cmd::Eval(vec![(n.clone(), e.clone())]), &env, reg, &mut Facts::default()) {
+                if let Ok(s) = step(&Cmd::Eval(vec![(n.clone(), e.clone())]), &env) {
                     env = s;
                 }
                 asg.push((n, e));
@@ -174,7 +172,7 @@ fn command(tc: &TestCase, reg: &Registry, env: &Schema, fresh: &mut u32) -> Cmd 
                     .args
                     .iter()
                     .map(|class| {
-                        let class = if chance(tc, 0.05) { "any" } else { class };
+                        let class = if chance(tc, 0.05) { ArgClass::Any } else { *class };
                         Expr::Field(field(tc, env, class).unwrap_or_else(|| pick(tc, &env.cols).0))
                     })
                     .collect();
@@ -188,107 +186,38 @@ fn command(tc: &TestCase, reg: &Registry, env: &Schema, fresh: &mut u32) -> Cmd 
     }
 }
 
-fn pipeline<'r>(tc: &TestCase, reg: &'r Registry) -> Pipeline<'r> {
-    let mut env = ppl::source_schema();
+fn query(tc: &TestCase, reg: &Registry) -> Query {
+    let mut env = fixture::source_schema();
     let mut cmds = vec![];
     let mut fresh = 0;
     let mut c = Collection::new(tc, 1, Some(5));
     while c.more() {
         let cmd = command(tc, reg, &env, &mut fresh);
-        let next = step(&cmd, &env, reg, &mut Facts::default());
+        let next = step(&cmd, &env);
         cmds.push(cmd);
         match next {
             Ok(s) => env = s,
-            Err(_) => break, // the rest of the pipeline is untestable past a type error
+            Err(_) => break, // the rest of the query is untestable past a type error
         }
     }
-    Pipeline { index: ppl::INDEX.into(), cmds, reg }
+    Query { index: fixture::INDEX.into(), cmds }
 }
 
-// ---------- classification ----------
-
-/// Ok(bucket) = outcome is consistent with the spec + registry; Err = a finding.
-fn classify(spec: &Result<Schema, String>, facts: &Facts, obs: &Obs) -> Result<&'static str, String> {
-    match classify_modeled(spec, facts, obs) {
-        // Unmodeled bugs (wrong names/values/types) explain whatever deviation we see.
-        Err(_) if !facts.other.is_empty() => Ok("known-bug: unmodeled"),
-        r => r,
-    }
-}
-
-fn classify_modeled(spec: &Result<Schema, String>, facts: &Facts, obs: &Obs) -> Result<&'static str, String> {
-    // A known-5xx signature that didn't crash was usually pruned or constant-folded away, so it
-    // isn't evidence of a fix (`known_bugs_reproduce` covers that); classify the rest normally.
-    let good = facts.bugs().next().is_none();
-    match (spec, obs) {
-        (_, Obs::Err { status: 500.., .. }) if !facts.crash.is_empty() => Ok("known-bug: 5xx"),
-        // 4xx is the intended fix direction for a known-5xx site, and the recorded behaviour of a
-        // known wrong-rejection site. Neither firing is evidence of a fix (pruning, folding,
-        // a Maybe verdict); `known_bugs_reproduce` covers that.
-        (_, Obs::Err { status: 400..=499, .. }) if !facts.crash.is_empty() || !facts.rejects.is_empty() => {
-            Ok("known-bug: rejected")
-        }
-        (Err(_), Obs::Err { status: 400..=499, .. }) => Ok("ok: rejected"),
-        // A known-5xx site can also be constant-folded or pruned into a 200 (`where abs(1.5)`).
-        (Err(_), Obs::Ok(_)) if !facts.crash.is_empty() => Ok("known-bug: masked"),
-        (Err(why), Obs::Err { status, kind, msg }) => {
-            Err(format!("BAD ERROR: {status} {kind} on ill-typed query (spec: {why}): {msg}"))
-        }
-        (Err(why), Obs::Ok(cols)) => Err(format!("BAD ERROR: 200 on ill-typed query (spec: {why}); got {cols:?}")),
-        (Ok(s), Obs::Ok(cols)) if s.matches(cols) => {
-            Ok(if good { "ok: typed" } else { "known-bug: lenient" })
-        }
-        (Ok(s), Obs::Ok(cols)) => Err(format!(
-            "{}: schema mismatch\n  spec: {:?} (ordered={})\n  got:  {cols:?}",
-            if good { "GOOD-CASE FAILURE" } else { "BUGGY-CASE FAILURE" },
-            s.cols.iter().map(|(n, t)| (n.as_str(), t.wire())).collect::<Vec<_>>(),
-            s.ordered
-        )),
-        (Ok(_), Obs::Err { status: 400..=499, .. }) if facts.may_fail => Ok("ok: runtime 4xx (may_fail)"),
-        (Ok(_), Obs::Err { status, kind, msg }) => Err(format!(
-            "{}: {status} {kind}: {msg}",
-            match (*status >= 500, good) {
-                (true, true) => "GOOD-CASE FAILURE (5xx)",
-                (true, false) => "BUGGY-CASE FAILURE (5xx)",
-                (false, true) => "GOOD-CASE FAILURE (wrongly rejected)",
-                (false, false) => "BUGGY-CASE FAILURE (rejected)",
-            }
-        )),
-    }
-}
+// ---------- tests ----------
 
 /// Every repro in `registry/bugs/` still shows its recorded outcome class. A failure means the bug
 /// was fixed or changed shape: update the bug record. Outcomes are logged to `ledger/repros.jsonl`
 /// when PPL_COMMIT is set, so the report can say on which commit a bug was last seen or fixed.
 #[test]
 fn known_bugs_reproduce() {
-    let reg = registry();
-    let ledger = ppl::commit().map(|c| (c, concat!(env!("CARGO_MANIFEST_DIR"), "/ledger/repros.jsonl")));
-    // Latest (expect, got) per (commit, bug, query). A row is only appended when that changes, so
-    // reruns on the same build don't grow the ledger, but a repro that changes on the same commit
-    // (flakiness, a locally patched plugin, an edited `expect`) is still recorded.
-    let mut last: std::collections::HashMap<(String, String, String), (String, String)> = Default::default();
-    if let Some((_, path)) = &ledger {
-        for line in std::fs::read_to_string(path).unwrap_or_default().lines() {
-            let v: serde_json::Value = serde_json::from_str(line).unwrap();
-            let s = |k: &str| v[k].as_str().unwrap_or("").to_string();
-            last.insert((s("commit"), s("bug"), s("query")), (s("expect"), s("got")));
-        }
-    }
+    let reg = setup();
+    let mut ledger = records::commit().map(|c| (c, Ledger::load(Ledger::default_path())));
     let mut stale = vec![];
     for b in reg.bugs.values() {
         for r in &b.repro {
-            let (want, got) = (b.expect(r), ppl::run(&r.query));
-            if let Some((commit, path)) = &ledger {
-                let key = (commit.clone(), b.id.clone(), r.query.clone());
-                let outcome = (want.clone(), got.class().to_string());
-                if last.get(&key) != Some(&outcome) {
-                    append_jsonl(path, json!({
-                        "ts": ppl::now(), "commit": commit, "bug": b.id, "query": r.query,
-                        "expect": want, "got": got.class(), "matched": want == got.class(),
-                    }));
-                    last.insert(key, outcome);
-                }
+            let (want, got) = (b.expect(r), client::run(&r.query));
+            if let Some((commit, l)) = &mut ledger {
+                l.record(commit, &b.id, &r.query, want, got.class());
             }
             if want != got.class() {
                 stale.push(format!("{} (expected {want}, got {got:?}): {}", b.id, r.query));
@@ -299,31 +228,33 @@ fn known_bugs_reproduce() {
 }
 
 #[hegel::test]
-fn pipelines_match_spec(tc: TestCase) {
-    let reg = registry();
-    let p = pipeline(&tc, reg);
-    let q = p.to_string();
-    tc.note(&q);
-    let (spec, facts) = check(&p, &ppl::source_schema());
-    let obs = ppl::run(&q);
-    let outcome = classify(&spec, &facts, &obs);
-    // Replay findings once: an outcome class that changes between identical runs is its own
+fn queries_match_spec(tc: TestCase) {
+    let reg = setup();
+    let q = query(&tc, reg);
+    let text = q.to_string();
+    tc.note(&text);
+    let p = predict(&q, &fixture::source_schema());
+    let mut obs: Vec<Obs> = vec![client::run(&text)];
+    // Replay findings once: an outcome that changes between identical runs is flaky, its own
     // (nondeterministic) finding, and shouldn't be filed as a deterministic bug.
-    let flaky = outcome.is_err() && ppl::run(&q).class() != obs.class();
-    let bucket = match &outcome {
-        Ok(b) => b.to_string(),
-        Err(_) if flaky => "FLAKY".to_string(),
-        Err(f) => f.split(':').next().unwrap().to_string(),
-    };
-    tc.event(&bucket);
+    if !p.classify(&obs).is_consistent() {
+        obs.push(client::run(&text));
+    }
+    let outcome = p.classify(&obs);
+    tc.event(outcome.label());
     match std::env::var("PPL_SURVEY") {
-        Ok(path) => append_jsonl(path, json!({
-            "ts": ppl::now(), "commit": ppl::commit(), "bucket": bucket, "bugs": facts.bugs().collect::<Vec<_>>(),
-            "finding": outcome.as_ref().err(), "got": obs.class(), "query": q,
-        })),
+        Ok(path) => SurveyRecord {
+            ts: records::now(),
+            commit: records::commit(),
+            query: text,
+            bugs: p.bugs().map(String::from).collect(),
+            got: obs.iter().map(Obs::class).collect(),
+            outcome,
+        }
+        .append(path.as_ref()),
         Err(_) => {
-            if let Err(finding) = outcome {
-                panic!("{finding}\nquery: {q}")
+            if let Some(finding) = outcome.findings().next() {
+                panic!("{}{finding}\nquery: {text}", if outcome.is_flaky() { "FLAKY: " } else { "" })
             }
         }
     }
