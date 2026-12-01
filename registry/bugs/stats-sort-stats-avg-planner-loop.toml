@@ -1,0 +1,14 @@
+title = "stats by, sort on a group key, then stats avg by those keys: the planner loops"
+family = "planner-invariants"
+kind = "server-error"
+notes = """
+DO NOT add the looping query as a repro (it leaves a sql-worker spinning until the node's 5-minute \
+timeout; the harness restarts the node). `stats count() as a3, min(kn) as a4 by t | sort a4 | stats \
+avg(a3) as a6 by t, a4` never finishes planning; with `sort a4, a3` and an extra `min(a3)` it is the \
+survey's original query. Replacing avg with count() or min() finishes, as does `stats min(kn) as a4 \
+by t | sort a4 | stats avg(a4) as a6 by t, a4` (only one aggregate in the first stats) and \
+`stats count() as a3 by t | sort a3 | stats avg(a3) by t`. Fast with \
+`plugins.calcite.pushdown.enabled=false`. Plausible rules (not confirmed by tracing): \
+SortIndexScanRule / SortAggregateMeasureRule on the first aggregate's scan, then AggregateIndexScanRule \
+and ProjectIndexScanRule on the second stats, whose avg needs a sum/count project, the same ingredient \
+as limit-offset-global-agg-planner-loop. Found by survey seed 101."""
