@@ -1,0 +1,11 @@
+title = "avg over a bigint column after a stats whose rows were all filtered out: 500 NullPointerException"
+family = "null-semantics"
+kind = "server-error"
+notes = """
+`stats count() as c by t | where c > 100 | stats avg(c) as a` fails in BigintAvgAggFunction.result \
+(`Double.doubleValue()` on null). `where false | stats avg(l)` and a filter before the first stats are \
+fine, so it needs an aggregated (non-null bigint) input that ends up empty. Same with pushdown off. \
+Not a planner bug; found by the stats/where interleavings. Repro-only."""
+
+[[repro]]
+query = "source=ppl_hegel | stats count() as c by t | where c > 100 | stats avg(c) as a"

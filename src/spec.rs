@@ -284,6 +284,10 @@ fn step_with(cmd: &Cmd, env: &Schema, reg: &Registry, facts: &mut Facts) -> Resu
             if dc_not_null && aggs.len() >= 2 {
                 facts.hit(reg, CodeSite::DcNotNullTypeMismatch.bug());
             }
+            let has = |f: &str| aggs.iter().any(|(e, _)| matches!(e, Expr::Call(n, _) if n == f));
+            if has(registry::DC) && has("avg") && env.ordered && !env.all_rows {
+                facts.hit(reg, CodeSite::DcAvgAfterStats.bug());
+            }
             let calls: Vec<String> = aggs.iter().map(|(e, _)| format!("{e:?}")).collect();
             if calls.iter().enumerate().any(|(i, c)| calls[..i].contains(c)) {
                 facts.hit(reg, CodeSite::StatsDuplicateAggAlias.bug());
@@ -354,7 +358,25 @@ pub fn predict(q: &Query, source: &Schema) -> Prediction {
     let reg = Registry::global();
     let mut facts = Facts::default();
     let mut env = source.clone();
+    // Cross-command sites: what an earlier `head` leaves in the request, and the previous command.
+    let mut room = i64::MAX;
+    let mut prev: Option<(&Cmd, bool)> = None;
     for c in &q.cmds {
+        match c {
+            Cmd::Head(n, from) => {
+                let from = from.unwrap_or(0) as i64;
+                if room != i64::MAX && room - from < 0 {
+                    facts.hit(reg, CodeSite::HeadOffsetPastLimit.bug());
+                }
+                room = (*n as i64).min(room.saturating_sub(from));
+            }
+            Cmd::Stats(..) | Cmd::TopRare { .. } => room = i64::MAX,
+            Cmd::Rename(_) if matches!(prev, Some((Cmd::Dedup { .. }, true))) => {
+                facts.hit(reg, CodeSite::RenameAfterDedup.bug());
+            }
+            _ => {}
+        }
+        prev = Some((c, env.ordered));
         match step_with(c, &env, reg, &mut facts) {
             Ok(s) => env = s,
             Err(e) => return Prediction { result: Err(e), facts },
@@ -430,5 +452,45 @@ mod tests {
         let ok = call("gt", vec![Expr::Field("ts".into()), Expr::Str("2024-01-01 00:00:00".into())]);
         let p = predict_cmds(&[Cmd::Where(ok)]);
         assert!(p.result.is_ok() && bugs(&p).is_empty() && !tolerates_4xx(&p));
+    }
+
+    fn cols(p: &Prediction) -> Vec<String> {
+        p.result.as_ref().unwrap().cols.iter().map(|(n, t)| format!("{n}:{t}")).collect()
+    }
+
+    fn names(ns: &[&str]) -> Vec<String> {
+        ns.iter().map(|s| s.to_string()).collect()
+    }
+
+    #[test]
+    fn new_commands_transfer_schemas() {
+        let f = |ns: &[&str]| Cmd::Fields(names(ns));
+        // rename keeps position; fields - keeps the rest in order; top/rare output by, fields, count.
+        let p = predict_cmds(&[f(&["k", "i", "d"]), Cmd::Rename(vec![("i".into(), "r1".into())])]);
+        assert_eq!(cols(&p), ["k:string", "r1:int", "d:double"]);
+        let p = predict_cmds(&[f(&["k", "i", "d"]), Cmd::FieldsExclude(names(&["i"]))]);
+        assert_eq!(cols(&p), ["k:string", "d:double"]);
+        let top = Cmd::TopRare { rare: false, n: Some(2), fields: names(&["k"]), by: names(&["i"]) };
+        assert_eq!(cols(&predict_cmds(&[top])), ["i:int", "k:string", "count:bigint"]);
+        let dedup = Cmd::Dedup { count: Some(2), fields: names(&["k", "i"]), keepempty: true };
+        assert!(predict_cmds(&[Cmd::Head(3, Some(1)), dedup.clone()]).result.is_ok());
+        let bad = Cmd::Dedup { count: None, fields: names(&["nope"]), keepempty: false };
+        assert!(predict_cmds(&[bad]).result.is_err());
+    }
+
+    #[test]
+    fn sequence_sites_fire_on_their_pairs() {
+        let bugs = |q: &[Cmd]| predict_cmds(q).bugs().map(String::from).collect::<Vec<_>>();
+        let f = |ns: &[&str]| Cmd::Fields(names(ns));
+        // Offset past what the first head left (2 > 1); an offset equal to it is fine; stats resets.
+        assert_eq!(bugs(&[Cmd::Head(1, None), Cmd::Head(6, Some(2))]), ["limit-offset-exceeds-prior-limit"]);
+        assert!(bugs(&[Cmd::Head(2, None), Cmd::Head(3, Some(2))]).is_empty());
+        let count = Cmd::Stats(vec![(Expr::Call("count".into(), vec![]), "c".into())], names(&["k"]));
+        assert!(bugs(&[Cmd::Head(1, None), count, Cmd::Head(6, Some(2))]).is_empty());
+        // rename straight after dedup, behind a projection; a plain source dedup is fine.
+        let dedup = Cmd::Dedup { count: None, fields: names(&["k"]), keepempty: false };
+        let ren = Cmd::Rename(vec![("i".into(), "r".into())]);
+        assert_eq!(bugs(&[f(&["k", "i"]), dedup.clone(), ren.clone()]), ["rename-after-dedup-dropped"]);
+        assert!(bugs(&[dedup, ren]).is_empty());
     }
 }

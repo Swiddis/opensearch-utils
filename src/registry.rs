@@ -218,6 +218,9 @@ pub enum CodeSite {
     EvalSelfAssignRename,
     StatsDuplicateAggAlias,
     DcNotNullTypeMismatch,
+    DcAvgAfterStats,
+    HeadOffsetPastLimit,
+    RenameAfterDedup,
 }
 
 impl CodeSite {
@@ -227,6 +230,9 @@ impl CodeSite {
         CodeSite::EvalSelfAssignRename,
         CodeSite::StatsDuplicateAggAlias,
         CodeSite::DcNotNullTypeMismatch,
+        CodeSite::DcAvgAfterStats,
+        CodeSite::HeadOffsetPastLimit,
+        CodeSite::RenameAfterDedup,
     ];
 
     /// (bug id, where the rule lives).
@@ -242,6 +248,17 @@ impl CodeSite {
             }
             CodeSite::DcNotNullTypeMismatch => {
                 ("dc-not-null-type-mismatch", "command stats: dc over a constant/global-agg column, with 2+ aggregations")
+            }
+            // Over-approximate: the trigger isn't pinned down, so any stats-then-stats with dc and avg counts.
+            CodeSite::DcAvgAfterStats => {
+                ("dc-not-null-type-mismatch", "command stats: dc and avg together, after an earlier stats/top/rare")
+            }
+            CodeSite::HeadOffsetPastLimit => (
+                "limit-offset-exceeds-prior-limit",
+                "command head: offset larger than what an earlier head left (head 1 | head 6 from 2)",
+            ),
+            CodeSite::RenameAfterDedup => {
+                ("rename-after-dedup-dropped", "command rename: directly after dedup, on a projected (fields/stats) input")
             }
         }
     }

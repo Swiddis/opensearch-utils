@@ -11,7 +11,10 @@ OOM'd a 1 GB node (OutOfMemoryError: Java heap space in sql-worker, node exits).
 cancellable (cf. ~/notes/planning-resource-bounds, #5966). A nearby shape fails fast and is the \
 repro: a third stacked stats gives 500 "There are not enough rules to produce a node with desired \
 properties". \
-Repro-only (no site): ~1 in 3000 generated pipelines hit the family."""
+Repro-only (no site): ~1 in 3000 generated pipelines hit the family. \
+Shorter looping shapes found by the pushdown survey (all fine with pushdown off; do not run them): \
+`stats sum(d) as a1 | stats max(a1) as a2, dc(a1) as a3 by a1` (two stages) and \
+`stats min(k) as a1 by t | stats dc(a1) as a2, max(a1) as a3 by a1, t | stats max(a1) as a4 by t, a3`."""
 
 [[repro]]
 query = "source=ppl_hegel | stats avg(i) as a1 by i | stats sum(i) as a2, dc(i) as a3 by i, a1 | stats dc(a2) as a5 by a3"

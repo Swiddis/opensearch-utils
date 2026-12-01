@@ -58,6 +58,20 @@ reproducible. 3000 cases take about 25 s.
 | `BUGGY-CASE FAILURE` | Same, but the query also touches a registered bug |
 | `BAD ERROR` | Spec says ill-typed, but the engine returned 200 or 5xx (should be 4xx) |
 | `FLAKY` | A finding whose outcome class changed on an immediate replay (survey mode only) |
+| `PLANNER HANG / timeout` | No answer within `PPL_TIMEOUT` (default 20 s). Planning isn't cancellable, so this is usually a Volcano loop |
+| `NODE DOWN` | The connection was refused or reset: the node died (typically an OOM from a planner loop) |
+| `planner-limit` | The error mentions `rule_call_limit`: the planner's rule-call limit stopped a loop |
+
+The last three are always findings (a known server-error bug on the query still wins over a hang).
+After a hang or crash the harness waits up to 10 s for the `sql-worker` threads to drain, and
+restarts its own node (`kill`, then `./node.sh start`; never a cluster given by `PPL_URL`) if the node
+doesn't answer, its heap is over 85 % or a worker is still busy. It then reapplies settings and reloads
+the fixture. In survey mode the query and the recovery action are appended to `<PPL_SURVEY>.hangs`.
+A hang is not replayed. Don't put a looping query in a repro: the server keeps spinning on it.
+
+`PPL_PLANNER_RULE_LIMIT=<n>` sets the transient `plugins.calcite.planner.rule_call_limit` at fixture
+setup (and after a restart). Unset, nothing is sent. A plugin without the setting answers 400, which is
+tolerated.
 
 ## Registry
 
@@ -110,6 +124,12 @@ Terms are defined in `GLOSSARY.md`.
 - `tests/typing.rs`: the generator (biased toward well-typed; the spec judges independently) and both tests.
 - `node.sh`, `sql/` (submodule), `node/` (gitignored): the harness's own cluster.
 - `ledger/repros.jsonl`: repro outcomes per plugin commit.
+
+Generator: 60 % of queries follow a shape from `SHAPES` in `tests/typing.rs` (stacked stats, `fields | head`
+and `sort | head` interleavings, sort on computed columns, filters mixing pushable and function
+predicates, dedup, top/rare, rename, `fields -`), aimed at the Volcano pushdown rules; the rest are random
+command sequences. Sites that depend on two commands (`head` after `head`, `rename` after `dedup`) are
+checked in `predict`, not `step`.
 
 Adding a command: add a `Cmd` variant, its rendering (`ppl.rs`), its `step` rule and its name in `COMMANDS` (`spec.rs`), plus a generator arm in `command()`. A rule that hits a bug gets a `CodeSite` variant (`registry.rs`).
 Adding a field type: extend `Ty` and `fixture::FIELDS`.

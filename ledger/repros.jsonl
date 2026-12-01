@@ -108,3 +108,12 @@
 {"bug":"string-literal-fold-throws","commit":"c154e4064","expect":"4xx","got":"4xx","matched":true,"query":"source=ppl_hegel | eval x = ceil(abs('x')) | fields x","ts":1796076556}
 {"bug":"sort-text-with-computed-key","commit":"c154e4064","expect":"4xx","got":"4xx","matched":true,"query":"source=ppl_hegel | eval e2 = abs(i) | sort t, e2","ts":1796076646}
 {"bug":"sort-text-with-computed-key","commit":"c154e4064","expect":"4xx","got":"4xx","matched":true,"query":"source=ppl_hegel | eval e2 = floor(d) | sort t, e2 | fields t","ts":1796076646}
+{"bug":"avg-bigint-empty-input-npe","commit":"c154e4064","expect":"5xx","got":"5xx","matched":true,"query":"source=ppl_hegel | stats count() as c by t | where c > 100 | stats avg(c) as a","ts":1796086295}
+{"bug":"dc-not-null-type-mismatch","commit":"c154e4064","expect":"5xx","got":"5xx","matched":true,"query":"source=ppl_hegel | stats count() as c by k | stats dc(c) as a, avg(c) as b by c, k","ts":1796086296}
+{"bug":"eval-alias-lost-single-column-project","commit":"c154e4064","expect":"4xx","got":"4xx","matched":true,"query":"source=ppl_hegel | fields i | where i > 0 | eval e1 = i | fields e1 | dedup e1","ts":1796086296}
+{"bug":"limit-offset-exceeds-prior-limit","commit":"c154e4064","expect":"5xx","got":"5xx","matched":true,"query":"source=ppl_hegel | head 1 | head 6 from 2","ts":1796086296}
+{"bug":"limit-offset-exceeds-prior-limit","commit":"c154e4064","expect":"5xx","got":"5xx","matched":true,"query":"source=ppl_hegel | head 1 from 3 | fields k, i | head 1 from 2","ts":1796086296}
+{"bug":"rename-after-dedup-dropped","commit":"c154e4064","expect":"200","got":"200","matched":true,"query":"source=ppl_hegel | fields k, i | dedup k | rename i as r","ts":1796086296}
+{"bug":"rename-after-dedup-dropped","commit":"c154e4064","expect":"200","got":"200","matched":true,"query":"source=ppl_hegel | stats count() as c by k | dedup k | rename c as r","ts":1796086296}
+{"bug":"sort-text-dedup-pushdown","commit":"c154e4064","expect":"4xx","got":"4xx","matched":true,"query":"source=ppl_hegel | sort t | dedup k","ts":1796086296}
+{"bug":"string-int-decimal-sarg","commit":"c154e4064","expect":"5xx","got":"5xx","matched":true,"query":"source=ppl_hegel | where (('42' > d) and (d <= 16.5)) and (d = 2.5)","ts":1796086296}

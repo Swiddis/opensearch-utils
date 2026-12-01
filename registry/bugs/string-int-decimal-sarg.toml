@@ -2,7 +2,10 @@ title = "String field compared to both an int and a decimal literal: 500 ClassCa
 family = "coercion"
 kind = "server-error"
 gh = [5989]
-notes = "RexSimplify$RexSargBuilder.addRange merges DOUBLE and DECIMAL bounds. Reached via string-number-comparison."
+notes = "RexSimplify$RexSargBuilder.addRange merges DOUBLE and DECIMAL bounds. Reached via string-number-comparison. Also a double field against a string literal plus decimals (`where ('42' > d) and (d <= 16.5) and (d = 2.5)`)."
 
 [[repro]]
 query = "source=ppl_hegel | where k = 0.5 or k = 0"
+
+[[repro]]
+query = "source=ppl_hegel | where (('42' > d) and (d <= 16.5)) and (d = 2.5)"
