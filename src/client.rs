@@ -116,16 +116,19 @@ const HEAP_PINNED: u64 = 85;
 
 /// After an unanswered query: make sure one hang doesn't poison later cases. Planning isn't
 /// cancellable, so a looping planner keeps a `sql-worker` thread spinning (and allocating) after the
-/// client gave up. Waits up to 10 s for it to drain; if the node doesn't answer, the heap is pinned
+/// client gave up. Waits up to 14 s for it to drain; if the node doesn't answer, the heap is pinned
 /// or a worker is still busy, restarts the harness's own node (`./node.sh`), reapplies settings and
 /// reloads the fixture. Never restarts a cluster given by PPL_URL. Returns what it did.
 pub fn recover() -> String {
     static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
     let _g = LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    // Healthy means three probes in a row, a second apart: no busy sql-worker and heap below the limit.
     let mut last = None;
-    for _ in 0..10 {
+    let mut streak = 0;
+    for _ in 0..14 {
         last = health();
-        if matches!(last, Some((h, 0)) if h < HEAP_PINNED) {
+        streak = if matches!(last, Some((h, 0)) if h < HEAP_PINNED) { streak + 1 } else { 0 };
+        if streak == 3 {
             return "node healthy, no restart".into();
         }
         std::thread::sleep(std::time::Duration::from_secs(1));
@@ -139,18 +142,31 @@ pub fn recover() -> String {
     }
     let pid = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/node/pid")).unwrap_or_default();
     let pid = pid.trim();
+    let alive = |p: &str| std::process::Command::new("kill").args(["-0", p]).stderr(std::process::Stdio::null()).status().is_ok_and(|s| s.success());
     if !pid.is_empty() {
         sh("kill", &[pid]);
         for _ in 0..20 {
-            if !std::process::Command::new("kill").args(["-0", pid]).stderr(std::process::Stdio::null()).status().is_ok_and(|s| s.success()) {
+            if !alive(pid) {
                 break;
             }
             std::thread::sleep(std::time::Duration::from_secs(1));
         }
         sh("kill", &["-9", pid]);
-        std::thread::sleep(std::time::Duration::from_secs(2));
+        while alive(pid) {
+            std::thread::sleep(std::time::Duration::from_secs(1));
+        }
+        // Let the data directory lock and the port be released.
+        std::thread::sleep(std::time::Duration::from_secs(5));
     }
-    sh("./node.sh", &["start"]);
+    // A start right after a kill can fail ("node exited"); retry rather than leave the run with a dead node.
+    let started = (0..3).any(|_| {
+        sh("./node.sh", &["start"]);
+        health().is_some() || {
+            std::thread::sleep(std::time::Duration::from_secs(5));
+            false
+        }
+    });
+    assert!(started, "recover: node did not come back after {why}; stopping instead of failing every later case");
     apply_settings();
     load(fixture::INDEX, &fixture::mappings(), &fixture::docs());
     format!("{why}; node restarted")

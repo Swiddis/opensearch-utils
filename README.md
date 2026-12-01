@@ -63,7 +63,7 @@ reproducible. 3000 cases take about 25 s.
 | `planner-limit` | The error mentions `rule_call_limit`: the planner's rule-call limit stopped a loop |
 
 The last three are always findings (a known server-error bug on the query still wins over a hang).
-After a hang or crash the harness waits up to 10 s for the `sql-worker` threads to drain, and
+After a hang or crash the harness waits up to 14 s for the `sql-worker` threads to drain (three clean probes in a row), and
 restarts its own node (`kill`, then `./node.sh start`; never a cluster given by `PPL_URL`) if the node
 doesn't answer, its heap is over 85 % or a worker is still busy. It then reapplies settings and reloads
 the fixture. In survey mode the query and the recovery action are appended to `<PPL_SURVEY>.hangs`.
