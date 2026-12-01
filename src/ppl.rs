@@ -21,6 +21,16 @@ pub enum Cmd {
     Stats(Vec<(Expr, String)>, Vec<String>),
     Sort(Vec<(String, bool)>),
     Fields(Vec<String>),
+    /// `fields - a, b`
+    FieldsExclude(Vec<String>),
+    /// `head N [from M]`
+    Head(usize, Option<usize>),
+    /// (old, new) pairs
+    Rename(Vec<(String, String)>),
+    /// `dedup [count] fields [keepempty=true]`
+    Dedup { count: Option<usize>, fields: Vec<String>, keepempty: bool },
+    /// `top|rare [n] fields [by by]`
+    TopRare { rare: bool, n: Option<usize>, fields: Vec<String>, by: Vec<String> },
 }
 
 #[derive(Clone, Debug)]
@@ -90,6 +100,28 @@ impl fmt::Display for Query {
                     keys.iter().map(|(k, asc)| if *asc { k.clone() } else { format!("-{k}") }).collect::<Vec<_>>().join(", ")
                 ),
                 Cmd::Fields(fs) => format!("fields {}", fs.join(", ")),
+                Cmd::FieldsExclude(fs) => format!("fields - {}", fs.join(", ")),
+                Cmd::Head(n, from) => match from {
+                    Some(m) => format!("head {n} from {m}"),
+                    None => format!("head {n}"),
+                },
+                Cmd::Rename(rs) => format!(
+                    "rename {}",
+                    rs.iter().map(|(o, n)| format!("{o} as {n}")).collect::<Vec<_>>().join(", ")
+                ),
+                Cmd::Dedup { count, fields, keepempty } => format!(
+                    "dedup {}{}{}",
+                    count.map(|c| format!("{c} ")).unwrap_or_default(),
+                    fields.join(", "),
+                    if *keepempty { " keepempty=true" } else { "" }
+                ),
+                Cmd::TopRare { rare, n, fields, by } => format!(
+                    "{} {}{}{}",
+                    if *rare { "rare" } else { "top" },
+                    n.map(|c| format!("{c} ")).unwrap_or_default(),
+                    fields.join(", "),
+                    if by.is_empty() { String::new() } else { format!(" by {}", by.join(", ")) }
+                ),
             };
             write!(f, " | {s}")?;
         }

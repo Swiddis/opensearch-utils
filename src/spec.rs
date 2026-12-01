@@ -7,7 +7,7 @@ use crate::ty::{Predicate, Tri, Ty, V, Vals, pred};
 use std::collections::BTreeMap;
 
 /// Commands the spec models (used by `report gaps`).
-pub const COMMANDS: &[&str] = &["where", "eval", "stats", "sort", "fields"];
+pub const COMMANDS: &[&str] = &["where", "eval", "stats", "sort", "fields", "head", "rename", "dedup", "top", "rare"];
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Schema {
@@ -301,6 +301,50 @@ fn step_with(cmd: &Cmd, env: &Schema, reg: &Registry, facts: &mut Facts) -> Resu
         Cmd::Fields(fs) => {
             let cols = fs.iter().map(|f| Ok((f.clone(), need(f)?))).collect::<Result<_, Rejection>>()?;
             Ok(Schema { cols, ordered: true, ..env.clone() })
+        }
+        // Keeps the remaining columns in order; column order stays as defined as it was.
+        Cmd::FieldsExclude(fs) => {
+            for f in fs {
+                need(f)?;
+            }
+            let cols = env.cols.iter().filter(|(c, _)| !fs.contains(c)).cloned().collect();
+            Ok(Schema { cols, ..env.clone() })
+        }
+        // Row-dropping commands. Like `sort`/`where` they clear global_agg (whether stats-then-count
+        // survives them is untested), and the fixture rows are no longer all guaranteed present.
+        Cmd::Head(..) => Ok(Schema { global_agg: false, all_rows: false, ..env.clone() }),
+        Cmd::Dedup { fields, .. } => {
+            for f in fields {
+                need(f)?;
+            }
+            Ok(Schema { global_agg: false, all_rows: false, ..env.clone() })
+        }
+        // Renames in place. A target that already exists replaces that column (observed; the
+        // generator never produces it).
+        Cmd::Rename(rs) => {
+            let mut out = env.clone();
+            for (old, new) in rs {
+                let t = out.get(old).ok_or_else(|| Rejection::UnknownField(old.clone()))?;
+                let v = out.vals.remove(old);
+                out.cols.retain(|(c, _)| c != new || c == old);
+                let at = out.cols.iter().position(|(c, _)| c == old).unwrap();
+                out.cols[at] = (new.clone(), t);
+                out.vals.remove(new);
+                if let Some(v) = v {
+                    out.vals.insert(new.clone(), v);
+                }
+            }
+            Ok(out)
+        }
+        // Output: by columns, then the fields, then `count` (bigint). Same shape as a grouped stats.
+        Cmd::TopRare { fields, by, .. } => {
+            let mut cols = vec![];
+            for n in by.iter().chain(fields) {
+                cols.push((n.clone(), need(n)?));
+            }
+            cols.push(("count".to_string(), Ty::Bigint));
+            let vals = by.iter().chain(fields).map(|n| (n.clone(), env.vals(n))).collect();
+            Ok(Schema { cols, ordered: true, global_agg: false, vals, all_rows: false })
         }
     }
 }

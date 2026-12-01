@@ -19,7 +19,10 @@ use std::sync::Once;
 /// Loads the fixture index once per test binary.
 fn setup() -> &'static Registry {
     static S: Once = Once::new();
-    S.call_once(|| client::load(fixture::INDEX, &fixture::mappings(), &fixture::docs()));
+    S.call_once(|| {
+        client::load(fixture::INDEX, &fixture::mappings(), &fixture::docs());
+        client::apply_settings();
+    });
     Registry::global()
 }
 
@@ -138,14 +141,92 @@ fn field(tc: &TestCase, env: &Schema, class: ArgClass) -> Option<String> {
     (!fs.is_empty()).then(|| pick(tc, &fs))
 }
 
-fn command(tc: &TestCase, reg: &Registry, env: &Schema, fresh: &mut u32) -> Cmd {
+/// The kinds of command the generator can ask for. Shapes (below) are sequences of these.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum K {
+    Eval,
+    Where,
+    /// A conjunction of pushable predicates (`field <op> literal`, `isnotnull`) and a non-pushable
+    /// one (a function of fields), the shape that leaves a residual filter above the scan.
+    WherePush,
+    Stats,
+    /// Stats biased to dc/max/avg/count, grouped by earlier outputs: the stacked-stats shape.
+    StackStats,
+    Sort,
+    /// Sort preferring computed columns (eval/stats outputs).
+    SortComputed,
+    Fields,
+    FieldsX,
+    Head,
+    Rename,
+    Dedup,
+    Top,
+    Rare,
+}
+
+/// Column names that eval (`e<n>`), stats (`a<n>`) or rename (`r<n>`) introduced.
+fn computed(env: &Schema) -> Vec<String> {
+    let is = |n: &str| n.len() > 1 && n[1..].chars().all(|c| c.is_ascii_digit()) && "ear".contains(&n[..1]);
+    env.cols.iter().map(|(n, _)| n.clone()).filter(|n| is(n)).collect()
+}
+
+const STACK_AGGS: &[&str] = &["dc", "dc", "max", "avg", "count", "min", "sum"];
+
+fn stats_cmd(tc: &TestCase, reg: &Registry, env: &Schema, fresh: &mut u32, stacked: bool) -> Cmd {
+    let mut aggs = vec![];
+    let mut c = Collection::new(tc, 1, Some(if stacked { 3 } else { 2 }));
+    while c.more() {
+        let pool: Vec<_> = reg.aggregations.values().filter(|f| !stacked || STACK_AGGS.contains(&f.name.as_str())).collect();
+        let f = pick(tc, &pool);
+        let sig = pick(tc, &f.sig);
+        let args = sig
+            .args
+            .iter()
+            .map(|class| {
+                let class = if chance(tc, 0.05) { ArgClass::Any } else { *class };
+                Expr::Field(field(tc, env, class).unwrap_or_else(|| pick(tc, &env.cols).0))
+            })
+            .collect();
+        *fresh += 1;
+        aggs.push((Expr::Call(f.name.clone(), args), format!("a{fresh}")));
+    }
+    // Stacked stats group by prior outputs (a mix of aggregate columns and keys) most of the time.
+    let by = if stacked && chance(tc, 0.85) { names(tc, env, 1, 2) } else { names(tc, env, 0, 2) };
+    Cmd::Stats(aggs, by)
+}
+
+/// `field <op> literal` on a field of the environment (pushable as a range/term query), or `isnotnull`.
+fn pushable(tc: &TestCase, reg: &Registry, env: &Schema) -> Expr {
+    let (n, t) = pick(tc, &env.cols);
+    if chance(tc, 0.25) {
+        return Expr::Call("isnotnull".into(), vec![Expr::Field(n)]);
+    }
+    let op = pick(tc, &["gt", "gte", "lt", "lte", "eq", "neq"]);
+    match literal(tc, t) {
+        Some(l) if reg.functions.contains_key(op) => Expr::Call(op.into(), vec![Expr::Field(n), l]),
+        _ => Expr::Call("isnotnull".into(), vec![Expr::Field(n)]),
+    }
+}
+
+fn where_push(tc: &TestCase, reg: &Registry, env: &Schema, depth: u32) -> Expr {
+    let mut e = pushable(tc, reg, env);
+    for _ in 0..tc.draw_silent(gs::integers::<u8>().max_value(2)) {
+        // Non-pushable terms are boolean functions of fields; pushable ones may repeat.
+        let next = if chance(tc, 0.5) { expr(tc, reg, env, Some(Ty::Bool), depth.max(1)) } else { pushable(tc, reg, env) };
+        let join = if chance(tc, 0.85) { "and" } else { "or" };
+        e = Expr::Call(join.into(), if chance(tc, 0.5) { vec![e, next] } else { vec![next, e] });
+    }
+    e
+}
+
+fn command(tc: &TestCase, reg: &Registry, env: &Schema, fresh: &mut u32, kind: K) -> Cmd {
     let mut name = |p: &str| {
         *fresh += 1;
         format!("{p}{fresh}")
     };
     let depth = tc.draw_silent(gs::integers::<u32>().max_value(3));
-    match tc.draw_silent(gs::integers::<u8>().max_value(4)) {
-        0 => Cmd::Eval({
+    match kind {
+        K::Eval => Cmd::Eval({
             let mut asg = vec![];
             let mut env = env.clone();
             let mut c = Collection::new(tc, 1, Some(2));
@@ -161,38 +242,177 @@ fn command(tc: &TestCase, reg: &Registry, env: &Schema, fresh: &mut u32) -> Cmd 
             }
             asg
         }),
-        1 => Cmd::Where(expr(tc, reg, env, Some(Ty::Bool), depth.max(1))),
-        2 => {
-            let mut aggs = vec![];
-            let mut c = Collection::new(tc, 1, Some(2));
-            while c.more() {
-                let f = pick(tc, &reg.aggregations.values().collect::<Vec<_>>());
-                let sig = pick(tc, &f.sig);
-                let args = sig
-                    .args
-                    .iter()
-                    .map(|class| {
-                        let class = if chance(tc, 0.05) { ArgClass::Any } else { *class };
-                        Expr::Field(field(tc, env, class).unwrap_or_else(|| pick(tc, &env.cols).0))
-                    })
-                    .collect();
-                aggs.push((Expr::Call(f.name.clone(), args), name("a")));
+        K::Where => Cmd::Where(expr(tc, reg, env, Some(Ty::Bool), depth.max(1))),
+        K::WherePush => Cmd::Where(where_push(tc, reg, env, depth)),
+        K::Stats => stats_cmd(tc, reg, env, fresh, false),
+        K::StackStats => stats_cmd(tc, reg, env, fresh, true),
+        K::Sort => Cmd::Sort(names(tc, env, 1, 2).into_iter().map(|n| (n, chance(tc, 0.7))).collect()),
+        K::SortComputed => {
+            let cs = computed(env);
+            if cs.is_empty() {
+                return command(tc, reg, env, fresh, K::Sort);
             }
-            let by = names(tc, env, 0, 2);
-            Cmd::Stats(aggs, by)
+            let mut keys: Vec<String> = vec![pick(tc, &cs)];
+            if chance(tc, 0.3) {
+                let k = pick(tc, &env.cols).0;
+                if !keys.contains(&k) {
+                    keys.push(k);
+                }
+            }
+            Cmd::Sort(keys.into_iter().map(|n| (n, chance(tc, 0.6))).collect())
         }
-        3 => Cmd::Sort(names(tc, env, 1, 2).into_iter().map(|n| (n, chance(tc, 0.7))).collect()),
-        _ => Cmd::Fields(names(tc, env, 1, env.cols.len())),
+        K::Fields => {
+            // Subsets, reorders (reversed or rotated) and the full list.
+            let mut ns = names(tc, env, 1, env.cols.len());
+            match tc.draw_silent(gs::integers::<u8>().max_value(2)) {
+                0 => ns.reverse(),
+                1 => {
+                    let r = tc.draw_silent(gs::integers::<usize>().max_value(ns.len() - 1));
+                    ns.rotate_left(r);
+                }
+                _ => {}
+            }
+            Cmd::Fields(ns)
+        }
+        K::FieldsX => {
+            if env.cols.len() < 2 {
+                return command(tc, reg, env, fresh, K::Fields);
+            }
+            let ns = names(tc, env, 1, env.cols.len() - 1);
+            Cmd::FieldsExclude(ns.into_iter().take(env.cols.len() - 1).collect())
+        }
+        K::Head => {
+            let n = tc.draw_silent(gs::integers::<usize>().min_value(1).max_value(8));
+            let from = chance(tc, 0.35).then(|| tc.draw_silent(gs::integers::<usize>().max_value(3)));
+            Cmd::Head(n, from)
+        }
+        K::Rename => {
+            let olds = names(tc, env, 1, 2);
+            Cmd::Rename(olds.into_iter().map(|o| (o, name("r"))).collect())
+        }
+        K::Dedup => Cmd::Dedup {
+            count: chance(tc, 0.3).then(|| tc.draw_silent(gs::integers::<usize>().min_value(1).max_value(3))),
+            fields: names(tc, env, 1, 2),
+            keepempty: chance(tc, 0.25),
+        },
+        K::Top | K::Rare => {
+            // The output has its own `count` column; a clash isn't modeled.
+            if env.get("count").is_some() {
+                return command(tc, reg, env, fresh, K::Fields);
+            }
+            let fields = names(tc, env, 1, 2);
+            let rest: Vec<(String, Ty)> = env.cols.iter().filter(|(n, _)| !fields.contains(n)).cloned().collect();
+            let by = if chance(tc, 0.6) && !rest.is_empty() {
+                vec![pick(tc, &rest).0]
+            } else {
+                vec![]
+            };
+            let n = chance(tc, 0.5).then(|| tc.draw_silent(gs::integers::<usize>().min_value(1).max_value(3)));
+            Cmd::TopRare { rare: kind == K::Rare, n, fields, by }
+        }
     }
 }
+
+/// Generic kinds with their weights; the old five commands stay the bulk of the unshaped half.
+const KINDS: &[(K, u32)] = &[
+    (K::Eval, 5),
+    (K::Where, 5),
+    (K::WherePush, 3),
+    (K::Stats, 5),
+    (K::StackStats, 2),
+    (K::Sort, 4),
+    (K::SortComputed, 2),
+    (K::Fields, 4),
+    (K::FieldsX, 2),
+    (K::Head, 3),
+    (K::Rename, 2),
+    (K::Dedup, 2),
+    (K::Top, 1),
+    (K::Rare, 1),
+];
+
+fn weighted_kind(tc: &TestCase) -> K {
+    let total: u32 = KINDS.iter().map(|(_, w)| w).sum();
+    let mut r = tc.draw_silent(gs::integers::<u32>().max_value(total - 1));
+    for (k, w) in KINDS {
+        if r < *w {
+            return *k;
+        }
+        r -= w;
+    }
+    unreachable!()
+}
+
+/// Pipeline shapes aimed at the Volcano pushdown rules (project/filter/aggregate/limit/sort/dedup/
+/// top-rare/top-k merge). Where a rule's repeat guard is suspect, the shape repeats the command.
+const SHAPES: &[&[K]] = &[
+    // repeated stats (aggregate + project pushdown guards)
+    &[K::StackStats, K::StackStats],
+    &[K::StackStats, K::StackStats, K::StackStats],
+    &[K::StackStats, K::StackStats, K::StackStats, K::StackStats],
+    &[K::Eval, K::StackStats, K::StackStats],
+    &[K::WherePush, K::StackStats, K::StackStats],
+    // limit/project/limit and sort/limit interleavings (limit guard checks only the top op)
+    &[K::Fields, K::Head, K::Fields, K::Head],
+    &[K::Head, K::Fields, K::Head],
+    &[K::Sort, K::Head, K::Sort, K::Head],
+    &[K::Sort, K::Head, K::Fields, K::Sort, K::Head],
+    &[K::Head, K::Sort, K::Head],
+    &[K::Fields, K::Sort, K::Head, K::Fields],
+    // sort on computed outputs, sort after stats (sort-expr, sort-agg-measure, top-k merge)
+    &[K::Eval, K::SortComputed, K::Head],
+    &[K::Eval, K::SortComputed, K::Fields, K::Head],
+    &[K::StackStats, K::SortComputed, K::Head],
+    &[K::StackStats, K::StackStats, K::SortComputed, K::Head],
+    &[K::StackStats, K::SortComputed],
+    &[K::Eval, K::Sort, K::Head, K::SortComputed],
+    // filters with pushable and non-pushable terms (residual filter), around project/limit/agg
+    &[K::WherePush, K::Fields, K::Head],
+    &[K::WherePush, K::Head, K::WherePush],
+    &[K::WherePush, K::WherePush, K::Fields],
+    &[K::WherePush, K::StackStats, K::SortComputed],
+    &[K::WherePush, K::Sort, K::Head],
+    &[K::Eval, K::WherePush, K::StackStats],
+    // dedup, top/rare
+    &[K::Dedup],
+    &[K::WherePush, K::Dedup],
+    &[K::Dedup, K::Sort, K::Head],
+    &[K::Dedup, K::Fields],
+    &[K::Dedup, K::Dedup],
+    &[K::Top],
+    &[K::Rare],
+    &[K::WherePush, K::Top],
+    &[K::Rare, K::SortComputed, K::Head],
+    &[K::Top, K::Fields, K::Head],
+    // rename and fields-minus under pushdown
+    &[K::Rename, K::Fields, K::Sort],
+    &[K::Rename, K::StackStats, K::SortComputed],
+    &[K::Fields, K::FieldsX, K::Sort, K::Head],
+    &[K::FieldsX, K::Head, K::Fields],
+    &[K::Rename, K::WherePush, K::Head],
+];
 
 fn query(tc: &TestCase, reg: &Registry) -> Query {
     let mut env = fixture::source_schema();
     let mut cmds = vec![];
     let mut fresh = 0;
-    let mut c = Collection::new(tc, 1, Some(5));
-    while c.more() {
-        let cmd = command(tc, reg, &env, &mut fresh);
+    let kinds: Vec<K> = if chance(tc, 0.6) {
+        // A pushdown-targeting shape, optionally with a tail of generic commands.
+        let mut ks = SHAPES[tc.draw_silent(gs::integers::<usize>().max_value(SHAPES.len() - 1))].to_vec();
+        for _ in 0..tc.draw_silent(gs::integers::<u8>().max_value(1)) {
+            ks.push(weighted_kind(tc));
+        }
+        ks
+    } else {
+        let mut ks = vec![];
+        let mut c = Collection::new(tc, 1, Some(5));
+        while c.more() {
+            ks.push(weighted_kind(tc));
+        }
+        ks
+    };
+    for kind in kinds {
+        let cmd = command(tc, reg, &env, &mut fresh, kind);
         let next = step(&cmd, &env);
         cmds.push(cmd);
         match next {
@@ -235,9 +455,20 @@ fn queries_match_spec(tc: TestCase) {
     tc.note(&text);
     let p = predict(&q, &fixture::source_schema());
     let mut obs: Vec<Obs> = vec![client::run(&text)];
+    // A query the engine never answered: make sure the node is healthy (restart it if not) so this
+    // case doesn't poison later ones, and record the query. A replay would only start another loop.
+    if obs[0].is_unanswered() {
+        let action = client::recover();
+        eprintln!("UNANSWERED ({action}): {text}");
+        if let Ok(path) = std::env::var("PPL_SURVEY") {
+            records::append_line(
+                format!("{path}.hangs").as_ref(),
+                &serde_json::json!({ "ts": records::now(), "query": text, "obs": format!("{:?}", obs[0]), "recovery": action }),
+            );
+        }
     // Replay findings once: an outcome that changes between identical runs is flaky, its own
     // (nondeterministic) finding, and shouldn't be filed as a deterministic bug.
-    if !p.classify(&obs).is_consistent() {
+    } else if !p.classify(&obs).is_consistent() {
         obs.push(client::run(&text));
     }
     let outcome = p.classify(&obs);
