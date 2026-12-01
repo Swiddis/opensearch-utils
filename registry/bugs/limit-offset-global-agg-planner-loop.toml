@@ -21,4 +21,5 @@ scan digest never repeats. Unlike the non-aggregate branch, this branch has no \
 `containsDigestOnTop` guard. avg needs a project above the aggregate (sum/count division), which \
 adds ProjectIndexScanRule and AggregateIndexScanRule to the churn and probably turns the slow case \
 into a loop. No repro; found by survey seed 55 (`... | head 4 from 1 | where true | dedup 1 a1` after \
-a global avg)."""
+a global avg). \
+Fixed in sql@a1263a92f (same-limit-on-top guard now covers the aggregate branch); `avg(l) | head 1 from 1` plans in under 2 s."""

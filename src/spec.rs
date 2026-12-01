@@ -358,19 +358,10 @@ pub fn predict(q: &Query, source: &Schema) -> Prediction {
     let reg = Registry::global();
     let mut facts = Facts::default();
     let mut env = source.clone();
-    // Cross-command sites: what an earlier `head` leaves in the request, and the previous command.
-    let mut room = i64::MAX;
+    // Cross-command sites: the previous command.
     let mut prev: Option<(&Cmd, bool)> = None;
     for c in &q.cmds {
         match c {
-            Cmd::Head(n, from) => {
-                let from = from.unwrap_or(0) as i64;
-                if room != i64::MAX && room - from < 0 {
-                    facts.hit(reg, CodeSite::HeadOffsetPastLimit.bug());
-                }
-                room = (*n as i64).min(room.saturating_sub(from));
-            }
-            Cmd::Stats(..) | Cmd::TopRare { .. } => room = i64::MAX,
             Cmd::Rename(_) if matches!(prev, Some((Cmd::Dedup { .. }, true))) => {
                 facts.hit(reg, CodeSite::RenameAfterDedup.bug());
             }
@@ -482,11 +473,6 @@ mod tests {
     fn sequence_sites_fire_on_their_pairs() {
         let bugs = |q: &[Cmd]| predict_cmds(q).bugs().map(String::from).collect::<Vec<_>>();
         let f = |ns: &[&str]| Cmd::Fields(names(ns));
-        // Offset past what the first head left (2 > 1); an offset equal to it is fine; stats resets.
-        assert_eq!(bugs(&[Cmd::Head(1, None), Cmd::Head(6, Some(2))]), ["limit-offset-exceeds-prior-limit"]);
-        assert!(bugs(&[Cmd::Head(2, None), Cmd::Head(3, Some(2))]).is_empty());
-        let count = Cmd::Stats(vec![(Expr::Call("count".into(), vec![]), "c".into())], names(&["k"]));
-        assert!(bugs(&[Cmd::Head(1, None), count, Cmd::Head(6, Some(2))]).is_empty());
         // rename straight after dedup, behind a projection; a plain source dedup is fine.
         let dedup = Cmd::Dedup { count: None, fields: names(&["k"]), keepempty: false };
         let ren = Cmd::Rename(vec![("i".into(), "r".into())]);

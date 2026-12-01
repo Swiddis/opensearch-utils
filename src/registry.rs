@@ -219,7 +219,6 @@ pub enum CodeSite {
     StatsDuplicateAggAlias,
     DcNotNullTypeMismatch,
     DcAvgAfterStats,
-    HeadOffsetPastLimit,
     RenameAfterDedup,
 }
 
@@ -231,7 +230,6 @@ impl CodeSite {
         CodeSite::StatsDuplicateAggAlias,
         CodeSite::DcNotNullTypeMismatch,
         CodeSite::DcAvgAfterStats,
-        CodeSite::HeadOffsetPastLimit,
         CodeSite::RenameAfterDedup,
     ];
 
@@ -253,10 +251,6 @@ impl CodeSite {
             CodeSite::DcAvgAfterStats => {
                 ("dc-not-null-type-mismatch", "command stats: dc and avg together, after an earlier stats/top/rare")
             }
-            CodeSite::HeadOffsetPastLimit => (
-                "limit-offset-exceeds-prior-limit",
-                "command head: offset larger than what an earlier head left (head 1 | head 6 from 2)",
-            ),
             CodeSite::RenameAfterDedup => {
                 ("rename-after-dedup-dropped", "command rename: directly after dedup, on a projected (fields/stats) input")
             }
