@@ -104,7 +104,11 @@ fn health() -> Option<(u64, u64)> {
 }
 
 fn sh(cmd: &str, args: &[&str]) {
-    let _ = std::process::Command::new(cmd).args(args).current_dir(env!("CARGO_MANIFEST_DIR")).status();
+    let _ = std::process::Command::new(cmd)
+        .args(args)
+        .current_dir(env!("CARGO_MANIFEST_DIR"))
+        .stderr(if cmd == "kill" { std::process::Stdio::null() } else { std::process::Stdio::inherit() })
+        .status();
 }
 
 /// Heap fraction at which the node counts as pinned.
