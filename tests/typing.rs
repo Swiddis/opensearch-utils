@@ -447,7 +447,8 @@ fn known_bugs_reproduce() {
     assert!(stale.is_empty(), "STALE REGISTRY, update these bug records:\n{}", stale.join("\n"));
 }
 
-#[hegel::test]
+// A planner hang costs the client timeout plus a node restart, which would trip hegel's TooSlow check.
+#[hegel::test(suppress_health_check = [hegel::HealthCheck::TooSlow])]
 fn queries_match_spec(tc: TestCase) {
     let reg = setup();
     let q = query(&tc, reg);
