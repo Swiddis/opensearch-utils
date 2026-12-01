@@ -60,7 +60,7 @@ reproducible. 3000 cases take about 25 s.
 | `FLAKY` | A finding whose outcome class changed on an immediate replay (survey mode only) |
 | `PLANNER HANG / timeout` | No answer within `PPL_TIMEOUT` (default 20 s). Planning isn't cancellable, so this is usually a Volcano loop |
 | `NODE DOWN` | The connection was refused or reset: the node died (typically an OOM from a planner loop) |
-| `planner-limit` | The error mentions `rule_call_limit`: the planner's rule-call limit stopped a loop |
+| `planner-limit` | The error type is `ExceededException` or the text mentions `rule_call_limit`: the planner's rule-call limit stopped a loop |
 
 The last three are always findings (a known server-error bug on the query still wins over a hang).
 After a hang or crash the harness waits up to 14 s for the `sql-worker` threads to drain (three clean probes in a row), and
@@ -69,8 +69,9 @@ doesn't answer, its heap is over 85 % or a worker is still busy. It then reappli
 the fixture. In survey mode the query and the recovery action are appended to `<PPL_SURVEY>.hangs`.
 A hang is not replayed. Don't put a looping query in a repro: the server keeps spinning on it.
 
-`PPL_PLANNER_RULE_LIMIT=<n>` sets the transient `plugins.calcite.planner.rule_call_limit` at fixture
-setup (and after a restart). Unset, nothing is sent. A plugin without the setting answers 400, which is
+`PPL_PLANNER_RULE_LIMIT=<n>` sets the transient `plugins.calcite.planner.rule_call_limit` and
+`plugins.calcite.planner.rule_call_limit_enforcement` (`PPL_PLANNER_RULE_LIMIT_ENFORCEMENT`, default
+`reject`; a reject is a 400 `ExceededException`) at fixture setup (and after a restart). Unset, nothing is sent. A plugin without the setting answers 400, which is
 tolerated.
 
 ## Registry

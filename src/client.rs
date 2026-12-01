@@ -74,16 +74,21 @@ pub fn run(query: &str) -> Obs {
     }
 }
 
-/// `PPL_PLANNER_RULE_LIMIT=<n>`: set the transient `plugins.calcite.planner.rule_call_limit`. Only
-/// when set. Plugins built before the setting exists answer 400, which is tolerated. Transient
+/// `PPL_PLANNER_RULE_LIMIT=<n>`: set the transient `plugins.calcite.planner.rule_call_limit` and
+/// `..._enforcement` (`PPL_PLANNER_RULE_LIMIT_ENFORCEMENT`, default `reject`). Only when set. Plugins built before the setting exists answer 400, which is tolerated. Transient
 /// settings don't survive a node restart, so `recover` calls this again.
 pub fn apply_settings() {
     let Ok(n) = std::env::var("PPL_PLANNER_RULE_LIMIT") else { return };
     let Ok(n) = n.parse::<u64>() else { panic!("PPL_PLANNER_RULE_LIMIT must be an integer, got {n:?}") };
-    let body = json!({ "transient": { "plugins.calcite.planner.rule_call_limit": n } });
+    // `reject` makes a runaway plan fail with a 400 (ExceededException) instead of truncating it.
+    let mode = std::env::var("PPL_PLANNER_RULE_LIMIT_ENFORCEMENT").unwrap_or_else(|_| "reject".into());
+    let body = json!({ "transient": {
+        "plugins.calcite.planner.rule_call_limit": n,
+        "plugins.calcite.planner.rule_call_limit_enforcement": mode,
+    } });
     match agent().put(&format!("{}/_cluster/settings", url())).send_json(body) {
-        Ok(_) => eprintln!("set plugins.calcite.planner.rule_call_limit={n}"),
-        Err(ureq::Error::Status(400, _)) => eprintln!("plugin has no plugins.calcite.planner.rule_call_limit setting (400); continuing"),
+        Ok(_) => eprintln!("set plugins.calcite.planner.rule_call_limit={n}, enforcement={mode}"),
+        Err(ureq::Error::Status(400, _)) => eprintln!("plugin has no rule_call_limit settings (400); continuing"),
         Err(e) => panic!("setting rule_call_limit: {e}"),
     }
 }

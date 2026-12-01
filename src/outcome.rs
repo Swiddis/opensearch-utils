@@ -27,6 +27,8 @@ pub const TIMEOUT_KIND: &str = "ClientTimeout";
 pub const NODE_DOWN_KIND: &str = "NodeDown";
 /// Appears in the error text once the planner's rule-call limit setting trips.
 pub const RULE_CALL_LIMIT: &str = "rule_call_limit";
+/// `error.type` of a rejected plan (HTTP 400, code RESOURCE_LIMIT_EXCEEDED).
+pub const EXCEEDED_KIND: &str = "ExceededException";
 
 impl Obs {
     /// The engine never answered: a client timeout (planner hang or other stall) or a dead connection.
@@ -157,7 +159,7 @@ impl Prediction {
         let crash = f.any(Kind::ServerError);
         let none = String::new();
         match (&self.result, obs, obs.class()) {
-            (_, Obs::Err { status, kind, msg }, _) if msg.contains(RULE_CALL_LIMIT) => {
+            (_, Obs::Err { status, kind, msg }, _) if msg.contains(RULE_CALL_LIMIT) || kind == EXCEEDED_KIND => {
                 (PlannerLimit, format!("{status} {kind}: {msg}"))
             }
             // A known-5xx site that didn't crash was usually pruned or constant-folded away, so it
@@ -261,6 +263,7 @@ mod tests {
             (prediction(true, &[ServerError], false), timeout_obs(TIMEOUT_KIND), KnownServerError),
             (prediction(true, &[], false), limit_obs(400), PlannerLimit),
             (prediction(true, &[], false), limit_obs(500), PlannerLimit),
+            (prediction(true, &[], false), Obs::Err { status: 400, kind: EXCEEDED_KIND.into(), msg: "Query planning exceeded 20000 rule calls".into() }, PlannerLimit),
             (prediction(false, &[], false), limit_obs(400), PlannerLimit),
         ];
         for (p, o, want) in cases {
