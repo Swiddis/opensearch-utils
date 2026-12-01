@@ -19,6 +19,11 @@ pub fn now() -> u64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs()
 }
 
+/// Append one JSON line to any file (the survey's `.hangs` side file uses this).
+pub fn append_line(path: &Path, v: &impl Serialize) {
+    append_jsonl(path, v)
+}
+
 fn append_jsonl(path: &Path, v: &impl Serialize) {
     let mut f = std::fs::OpenOptions::new().create(true).append(true).open(path).unwrap();
     writeln!(f, "{}", serde_json::to_string(v).unwrap()).unwrap();

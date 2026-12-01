@@ -1,6 +1,7 @@
 //! Engine I/O: create an index, run a PPL query. Nothing else.
 
-use crate::outcome::Obs;
+use crate::outcome::{NODE_DOWN_KIND, Obs, RULE_CALL_LIMIT, TIMEOUT_KIND};
+use crate::fixture;
 use serde_json::{Value, json};
 
 /// e.g. `https://admin:admin@localhost:9200` for a security-enabled dev cluster.
@@ -56,13 +57,97 @@ pub fn run(query: &str) -> Obs {
         Err(ureq::Error::Status(status, r)) => {
             let v: Value = r.into_json().unwrap_or_default();
             let e = &v["error"];
-            let msg = e["details"].as_str().or(e["reason"].as_str()).unwrap_or("").chars().take(300).collect();
+            let full = e["details"].as_str().or(e["reason"].as_str()).unwrap_or("");
+            let mut msg: String = full.chars().take(300).collect();
+            // The setting name can sit past the truncation point (or only in the raw body).
+            if v.to_string().contains(RULE_CALL_LIMIT) && !msg.contains(RULE_CALL_LIMIT) {
+                msg = format!("[{RULE_CALL_LIMIT}] {msg}");
+            }
             Obs::Err { status, kind: e["type"].as_str().unwrap_or("").to_string(), msg }
         }
         // A client timeout counts as a server failure (class 5xx): the engine didn't answer.
         Err(ureq::Error::Transport(t)) if t.to_string().contains("timed out") => {
-            Obs::Err { status: 504, kind: "ClientTimeout".into(), msg: format!("no response within {:?}", timeout()) }
+            Obs::Err { status: 504, kind: TIMEOUT_KIND.into(), msg: format!("no response within {:?}", timeout()) }
         }
-        Err(e) => panic!("transport error: {e}"),
+        // Refused or reset: the node died (e.g. OOM in the planner). Don't abort the run over it.
+        Err(e) => Obs::Err { status: 599, kind: NODE_DOWN_KIND.into(), msg: e.to_string().chars().take(300).collect() },
     }
+}
+
+/// `PPL_PLANNER_RULE_LIMIT=<n>`: set the transient `plugins.calcite.planner.rule_call_limit`. Only
+/// when set. Plugins built before the setting exists answer 400, which is tolerated. Transient
+/// settings don't survive a node restart, so `recover` calls this again.
+pub fn apply_settings() {
+    let Ok(n) = std::env::var("PPL_PLANNER_RULE_LIMIT") else { return };
+    let Ok(n) = n.parse::<u64>() else { panic!("PPL_PLANNER_RULE_LIMIT must be an integer, got {n:?}") };
+    let body = json!({ "transient": { "plugins.calcite.planner.rule_call_limit": n } });
+    match agent().put(&format!("{}/_cluster/settings", url())).send_json(body) {
+        Ok(_) => eprintln!("set plugins.calcite.planner.rule_call_limit={n}"),
+        Err(ureq::Error::Status(400, _)) => eprintln!("plugin has no plugins.calcite.planner.rule_call_limit setting (400); continuing"),
+        Err(e) => panic!("setting rule_call_limit: {e}"),
+    }
+}
+
+fn probe_agent() -> ureq::Agent {
+    ureq::AgentBuilder::new().timeout(std::time::Duration::from_secs(5)).build()
+}
+
+/// (heap used %, active sql-worker threads), or None if the node doesn't answer.
+fn health() -> Option<(u64, u64)> {
+    let a = probe_agent();
+    let base = url();
+    let stats: Value = a.get(&format!("{base}/_nodes/stats/jvm")).call().ok()?.into_json().ok()?;
+    let heap = stats["nodes"].as_object()?.values().filter_map(|n| n["jvm"]["mem"]["heap_used_percent"].as_u64()).max()?;
+    let pool: Value = a.get(&format!("{base}/_cat/thread_pool/sql-worker?format=json&h=active")).call().ok()?.into_json().ok()?;
+    let active = pool.as_array()?.iter().filter_map(|r| r["active"].as_str()?.parse::<u64>().ok()).sum();
+    Some((heap, active))
+}
+
+fn sh(cmd: &str, args: &[&str]) {
+    let _ = std::process::Command::new(cmd).args(args).current_dir(env!("CARGO_MANIFEST_DIR")).status();
+}
+
+/// Heap fraction at which the node counts as pinned.
+const HEAP_PINNED: u64 = 85;
+
+/// After an unanswered query: make sure one hang doesn't poison later cases. Planning isn't
+/// cancellable, so a looping planner keeps a `sql-worker` thread spinning (and allocating) after the
+/// client gave up. Waits up to 10 s for it to drain; if the node doesn't answer, the heap is pinned
+/// or a worker is still busy, restarts the harness's own node (`./node.sh`), reapplies settings and
+/// reloads the fixture. Never restarts a cluster given by PPL_URL. Returns what it did.
+pub fn recover() -> String {
+    static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _g = LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let mut last = None;
+    for _ in 0..10 {
+        last = health();
+        if matches!(last, Some((h, 0)) if h < HEAP_PINNED) {
+            return "node healthy, no restart".into();
+        }
+        std::thread::sleep(std::time::Duration::from_secs(1));
+    }
+    let why = match last {
+        None => "node not answering".to_string(),
+        Some((h, a)) => format!("heap {h}%, {a} sql-worker active"),
+    };
+    if std::env::var("PPL_URL").is_ok() {
+        return format!("{why}; PPL_URL is set, not restarting");
+    }
+    let pid = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/node/pid")).unwrap_or_default();
+    let pid = pid.trim();
+    if !pid.is_empty() {
+        sh("kill", &[pid]);
+        for _ in 0..20 {
+            if !std::process::Command::new("kill").args(["-0", pid]).stderr(std::process::Stdio::null()).status().is_ok_and(|s| s.success()) {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_secs(1));
+        }
+        sh("kill", &["-9", pid]);
+        std::thread::sleep(std::time::Duration::from_secs(2));
+    }
+    sh("./node.sh", &["start"]);
+    apply_settings();
+    load(fixture::INDEX, &fixture::mappings(), &fixture::docs());
+    format!("{why}; node restarted")
 }

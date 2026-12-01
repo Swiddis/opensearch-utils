@@ -22,7 +22,18 @@ pub enum Obs {
     Err { status: u16, kind: String, msg: String },
 }
 
+/// `Obs::Err` kinds the client synthesizes when the engine didn't answer.
+pub const TIMEOUT_KIND: &str = "ClientTimeout";
+pub const NODE_DOWN_KIND: &str = "NodeDown";
+/// Appears in the error text once the planner's rule-call limit setting trips.
+pub const RULE_CALL_LIMIT: &str = "rule_call_limit";
+
 impl Obs {
+    /// The engine never answered: a client timeout (planner hang or other stall) or a dead connection.
+    pub fn is_unanswered(&self) -> bool {
+        matches!(self, Obs::Err { kind, .. } if kind == TIMEOUT_KIND || kind == NODE_DOWN_KIND)
+    }
+
     pub fn class(&self) -> OutcomeClass {
         match self {
             Obs::Ok(_) => OutcomeClass::Ok,
@@ -59,10 +70,23 @@ string_enum! {
         BuggySchema = "BUGGY-CASE FAILURE",
         BuggyServerError = "BUGGY-CASE FAILURE (5xx)",
         BuggyRejected = "BUGGY-CASE FAILURE (rejected)",
+        /// The client timed out (default 20 s). Planning is not cancellable, so this is usually a
+        /// planner loop; the harness checks the node afterwards and restarts it if needed.
+        PlannerHang = "PLANNER HANG / timeout",
+        /// The connection died (refused or reset): the node crashed, typically an OOM from a planner loop.
+        NodeDown = "NODE DOWN",
+        /// The planner stopped itself at `plugins.calcite.planner.rule_call_limit`. Whatever status it
+        /// arrives with, it means a rule loop that the limit caught.
+        PlannerLimit = "planner-limit",
     }
 }
 
 impl Bucket {
+    /// Planner stalls and limits: never attributed to an unmodeled known bug.
+    pub fn is_planner_event(self) -> bool {
+        matches!(self, Bucket::PlannerHang | Bucket::NodeDown | Bucket::PlannerLimit)
+    }
+
     pub fn is_consistent(self) -> bool {
         use Bucket::*;
         matches!(self, Typed | Rejected | RuntimeMayFail | KnownLenient | KnownServerError | KnownRejected | KnownMasked | KnownUnmodeled)
@@ -120,7 +144,7 @@ impl Prediction {
     fn bucket(&self, obs: &Obs) -> (Bucket, String) {
         let r = self.bucket_modeled(obs);
         match r {
-            (b, _) if !b.is_consistent() && self.facts.unmodeled() => (Bucket::KnownUnmodeled, String::new()),
+            (b, _) if !b.is_consistent() && !b.is_planner_event() && self.facts.unmodeled() => (Bucket::KnownUnmodeled, String::new()),
             r => r,
         }
     }
@@ -133,9 +157,15 @@ impl Prediction {
         let crash = f.any(Kind::ServerError);
         let none = String::new();
         match (&self.result, obs, obs.class()) {
+            (_, Obs::Err { status, kind, msg }, _) if msg.contains(RULE_CALL_LIMIT) => {
+                (PlannerLimit, format!("{status} {kind}: {msg}"))
+            }
             // A known-5xx site that didn't crash was usually pruned or constant-folded away, so it
             // isn't evidence of a fix (`known_bugs_reproduce` covers that).
             (_, _, C::ServerError) if crash => (KnownServerError, none),
+            (_, Obs::Err { kind, msg, .. }, _) if obs.is_unanswered() => {
+                (if kind == NODE_DOWN_KIND { NodeDown } else { PlannerHang }, msg.clone())
+            }
             // 4xx is the intended fix direction for a known-5xx site, and the recorded behaviour of a
             // known wrong-rejection site. Neither is evidence of a fix (pruning, folding, a Maybe verdict).
             (_, _, C::ClientError) if crash || f.any(Kind::WrongRejection) => (KnownRejected, none),
@@ -193,6 +223,14 @@ mod tests {
         Obs::Err { status, kind: "E".into(), msg: "m".into() }
     }
 
+    fn timeout_obs(kind: &str) -> Obs {
+        Obs::Err { status: if kind == TIMEOUT_KIND { 504 } else { 599 }, kind: kind.into(), msg: "m".into() }
+    }
+
+    fn limit_obs(status: u16) -> Obs {
+        Obs::Err { status, kind: "E".into(), msg: "exceeded rule_call_limit 20000".into() }
+    }
+
     #[test]
     fn each_observation_lands_in_one_bucket() {
         use Kind::{Lenient, ServerError, WrongRejection, WrongType};
@@ -216,6 +254,14 @@ mod tests {
             (prediction(false, &[], false), ok_obs("int"), BadAccept),
             (prediction(false, &[ServerError], false), ok_obs("int"), KnownMasked),
             (prediction(false, &[ServerError], false), err_obs(504), KnownServerError),
+            (prediction(true, &[], false), timeout_obs(TIMEOUT_KIND), PlannerHang),
+            (prediction(false, &[], false), timeout_obs(TIMEOUT_KIND), PlannerHang),
+            (prediction(true, &[Lenient], false), timeout_obs(NODE_DOWN_KIND), NodeDown),
+            (prediction(true, &[WrongType], false), timeout_obs(TIMEOUT_KIND), PlannerHang),
+            (prediction(true, &[ServerError], false), timeout_obs(TIMEOUT_KIND), KnownServerError),
+            (prediction(true, &[], false), limit_obs(400), PlannerLimit),
+            (prediction(true, &[], false), limit_obs(500), PlannerLimit),
+            (prediction(false, &[], false), limit_obs(400), PlannerLimit),
         ];
         for (p, o, want) in cases {
             let out = p.classify(&[o.clone()]);
