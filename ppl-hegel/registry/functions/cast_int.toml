@@ -1,0 +1,18 @@
+template = "cast({0} as int)"
+[[sig]]
+args = ["numeric"]
+returns = "int"
+[[sig]]
+args = ["boolean"]
+returns = "int"
+[[sig]]
+args = ["string"]
+returns = "int"
+[[sig.check]]
+arg = 0
+requires = "numeric-string"
+on_invalid = "null-row"
+[[sig]]
+args = ["timestamp"]
+returns = "int"
+bug = "cast-timestamp-to-number"

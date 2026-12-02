@@ -1,0 +1,10 @@
+title = "concat/locate accept non-string arguments, then codegen fails with 500"
+family = "operand-checks"
+kind = "server-error"
+gh = [5886]
+notes = "#5886's table covers locate's 2nd arg; a numeric 1st arg (locate(1, s)) also 500s."
+
+[[repro]]
+query = "source=ppl_hegel | eval x = concat(k, i) | fields x"
+[[repro]]
+query = "source=ppl_hegel | eval x = locate(1, k) | fields x"

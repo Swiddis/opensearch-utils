@@ -1,0 +1,23 @@
+title = "dc over a NOT NULL column alongside another aggregation: 500 Type mismatch"
+family = "planner-invariants"
+kind = "server-error"
+notes = """
+`eval e = 20 | stats dc(e) as a, avg(l) as b by k` fails with `Type mismatch: rel rowtype: \
+RecordType(VARCHAR k, ...)`. NOT NULL columns come from constant evals or a global stats' output \
+(`stats count(l) as a | stats avg(a) as b, dc(a) as c by a`). Either aggregation alone works. \
+Code site in step(Stats): dc over a constant-eval column or after a global stats, with 2+ aggs.
+
+Same 500 message (`$g` INTEGER vs BIGINT), pushdown off too, and a second site (over-approximate, so \
+some matching queries pass): dc and avg in one stats after an earlier stats, usually with the dc/avg \
+argument also in `by`: `stats count() as c by k | stats dc(c) as a, avg(c) as b by c, k`, \
+`stats avg(i) as a1 by t | stats avg(a1) as a2, dc(a1) as a3 by a1, t`. The same shapes sometimes \
+fail instead with `Can't unwrap interface SqlSingletonAggFunction from GROUPING` (seen with \
+`stats count(k) as a1 by kn | stats sum(kn) as a2 by kn | stats min(a2) as a3, dc(a2) as a4, dc(kn) \
+as a5 by a2`). Whether the trigger is NOT NULL-ness or the grouping column is still open."""
+
+[[repro]]
+query = "source=ppl_hegel | eval e = 20 | stats dc(e) as a, avg(l) as b by k"
+[[repro]]
+query = "source=ppl_hegel | stats count(l) as a | stats avg(a) as b, dc(a) as c by a"
+[[repro]]
+query = "source=ppl_hegel | stats count() as c by k | stats dc(c) as a, avg(c) as b by c, k"

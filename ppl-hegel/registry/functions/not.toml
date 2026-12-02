@@ -1,0 +1,12 @@
+template = "(not {0})"
+[[sig]]
+args = ["boolean"]
+returns = "boolean"
+[[sig]]
+args = ["int"]
+returns = "boolean"
+bug = "logical-non-boolean"
+[[sig]]
+args = ["any"]
+returns = "boolean"
+bug = "logical-non-boolean"

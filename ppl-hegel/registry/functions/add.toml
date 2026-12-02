@@ -1,0 +1,25 @@
+template = "({0} + {1})"
+[[sig]]
+args = ["integral", "integral"]
+returns = "bigint"
+may_fail = true  # long overflow -> 4xx
+[[sig]]
+args = ["numeric", "numeric"]
+returns = "double"
+[[sig]]
+args = ["string", "string"]
+returns = "string"
+[[sig]]
+args = ["numeric", "string"]
+returns = "double"
+[[sig.check]]
+arg = 1
+requires = "numeric-string"
+on_invalid = "null-row"
+[[sig]]
+args = ["string", "numeric"]
+returns = "double"
+[[sig.check]]
+arg = 0
+requires = "numeric-string"
+on_invalid = "null-row"

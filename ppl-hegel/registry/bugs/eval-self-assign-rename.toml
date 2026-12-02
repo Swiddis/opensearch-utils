@@ -1,0 +1,9 @@
+title = "eval x = x after stats silently renames x to x0"
+family = "planner-invariants"
+kind = "wrong-result"
+gh = [5985]
+notes = "The response schema still says x. Related: stats ... by s, s emits s0."
+
+[[repro]]
+query = "source=ppl_hegel | stats min(b) as x | eval x = x | fields x"
+expect = "4xx"

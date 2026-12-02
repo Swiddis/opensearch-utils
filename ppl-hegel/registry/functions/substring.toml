@@ -1,0 +1,11 @@
+[[sig]]
+args = ["string", "integral"]
+returns = "string"
+[[sig]]
+args = ["string", "integral", "integral"]
+returns = "string"
+[[sig.check]]
+arg = 2
+requires = "nonneg"
+on_invalid = "reject-4xx"
+bug = "substring-negative-length"

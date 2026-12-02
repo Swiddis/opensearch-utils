@@ -1,0 +1,14 @@
+[[sig]]
+args = ["string", "string"]
+returns = "string"
+[[sig]]
+args = ["string", "string", "string"]
+returns = "string"
+[[sig]]
+args = ["any", "any"]
+returns = "string"
+bug = "non-string-to-string-fn"
+[[sig]]
+args = ["any", "any", "any"]
+returns = "string"
+bug = "non-string-to-string-fn"

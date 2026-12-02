@@ -1,0 +1,16 @@
+title = "floor/ceil on an invalid constant string return 400 instead of null"
+family = "coercion"
+kind = "wrong-rejection"
+notes = """
+String->number coercion yields null for that row on an invalid value everywhere else (fields, and \
+constants in +, -, *, /, abs, round, sqrt, mod, comparisons and casts). floor/ceil are \
+constant-folded at plan time and throw NumberFormatException instead, even when no rows reach them \
+(`where i > 100 | eval x = floor('x')`). Folding covers the whole constant argument, so an invalid \
+string coerced anywhere inside it throws too (`ceil(abs('x'))`): modeled by `fold_bug` on floor/ceil."""
+
+[[repro]]
+query = "source=ppl_hegel | eval x = floor('x') | fields x"
+[[repro]]
+query = "source=ppl_hegel | eval x = ceil('x') | fields x"
+[[repro]]
+query = "source=ppl_hegel | eval x = ceil(abs('x')) | fields x"

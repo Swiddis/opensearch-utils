@@ -1,0 +1,20 @@
+title = "rename right after dedup of a projected input: the response schema keeps the old name"
+family = "planner-invariants"
+kind = "wrong-result"
+notes = """
+`fields k, i | dedup k | rename i as r` answers with columns (k, i), but later commands see the \
+rename (`| fields r` works, `| fields i` is a 400), so only the response schema is wrong. Same with a \
+`stats ... by k | dedup k | rename c as r` input. Needs a projecting command (fields/stats/top) before \
+the dedup: `source=... | dedup k | rename k as r` is fine, and any command between dedup and rename \
+(eval, head) hides it. Pushdown off gives the same result, so this isn't a scan rule; most likely the \
+dedup's row-number window plan plus ProjectMerge/ProjectRemove dropping the aliasing project. Same \
+symptom family as eval-self-assign-rename. The repro's class (200) doesn't change when fixed, so a \
+fix shows up as a changed schema, which `known_bugs_reproduce` can't see. Code site: rename directly \
+after dedup, when the command before the dedup left a defined column order."""
+
+[[repro]]
+query = "source=ppl_hegel | fields k, i | dedup k | rename i as r"
+expect = "200"
+[[repro]]
+query = "source=ppl_hegel | stats count() as c by k | dedup k | rename c as r"
+expect = "200"

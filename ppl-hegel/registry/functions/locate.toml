@@ -1,0 +1,23 @@
+[[sig]]
+args = ["string", "string"]
+returns = "int"
+[[sig]]
+args = ["string", "string", "integral"]
+returns = "int"
+[[sig.check]]
+arg = 2
+requires = "nonzero"
+on_invalid = "reject-4xx"
+bug = "locate-zero-start"
+[[sig]]
+args = ["integral", "string"]
+returns = "int"
+bug = "non-string-to-string-fn"
+[[sig]]
+args = ["any", "any"]
+returns = "int"
+bug = "non-string-to-string-fn"
+[[sig]]
+args = ["any", "any", "any"]
+returns = "int"
+bug = "non-string-to-string-fn"

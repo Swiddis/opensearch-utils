@@ -1,0 +1,14 @@
+title = "A query whose generated code throws an Error (failed constant fold) on the complex worker pool exits the node"
+family = "planner-invariants"
+kind = "server-error"
+notes = """
+DO NOT add the crashing query as a repro on a build before the fix: it kills the node. \
+`top 1 l | eval e1 = floor('')` (also `rare 1 l by b | where round(cast(7.5 as long)) >= ln('-7')`, \
+`top l by ts | fields l, count | head 3 | eval count = floor('')`) reaches the plan-time constant fold \
+inside generated code, which throws ExceptionInInitializerError (cause NumberFormatException). On the \
+sql-complex-worker pool nothing caught Errors, so OpenSearchUncaughtExceptionHandler logged `fatal error \
+in thread [...sql-complex-worker...]` and exited the JVM. Without the top/rare in front the same \
+`floor('')` is a plain 400 (see string-literal-fold-throws), because the query stays off the complex \
+pool. Found by the pushdown survey at ppl-hegel seeds 203/204 (NODE DOWN bucket, 7 hits). Fixed in \
+sql@354283109 (ThreadPoolExecutionDispatcher catches Throwable and maps it like QueryService); the \
+query is now 400 `Invalid Query`. The spec models no complex-pool routing, so this is repro-free."""

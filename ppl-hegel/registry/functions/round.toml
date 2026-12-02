@@ -1,0 +1,14 @@
+[[sig]]
+args = ["numeric"]
+returns = "arg0"
+[[sig]]
+args = ["numeric", "integral"]
+returns = "arg0"
+may_fail = true  # huge scale -> 4xx "Value out of range"
+[[sig]]
+args = ["string"]
+returns = "double"
+[[sig.check]]
+arg = 0
+requires = "numeric-string"
+on_invalid = "null-row"

@@ -1,0 +1,187 @@
+{"bug":"boolean-string-comparison","commit":"c7e2cea98","expect":"200","got":"200","matched":true,"query":"source=ppl_hegel | where b < t","ts":1795666721}
+{"bug":"cast-bool-to-floating","commit":"c7e2cea98","expect":"5xx","got":"5xx","matched":true,"query":"source=ppl_hegel | eval x = cast(b as double) | fields x","ts":1795666721}
+{"bug":"eval-self-assign-rename","commit":"c7e2cea98","expect":"4xx","got":"4xx","matched":true,"query":"source=ppl_hegel | stats min(b) as x | eval x = x | fields x","ts":1795666721}
+{"bug":"implicit-string-to-double","commit":"c7e2cea98","expect":"200","got":"200","matched":true,"query":"source=ppl_hegel | eval x = (i + k) | fields x","ts":1795666721}
+{"bug":"implicit-string-to-double","commit":"c7e2cea98","expect":"200","got":"200","matched":true,"query":"source=ppl_hegel | stats sum(k) as x","ts":1795666721}
+{"bug":"logical-non-boolean","commit":"c7e2cea98","expect":"5xx","got":"5xx","matched":true,"query":"source=ppl_hegel | eval x = not i | fields x","ts":1795666721}
+{"bug":"logical-non-boolean","commit":"c7e2cea98","expect":"5xx","got":"5xx","matched":true,"query":"source=ppl_hegel | eval x = b and i | fields x","ts":1795666721}
+{"bug":"logical-non-boolean","commit":"c7e2cea98","expect":"5xx","got":"5xx","matched":true,"query":"source=ppl_hegel | where k","ts":1795666721}
+{"bug":"non-string-to-string-fn","commit":"c7e2cea98","expect":"5xx","got":"5xx","matched":true,"query":"source=ppl_hegel | eval x = concat(k, i) | fields x","ts":1795666721}
+{"bug":"non-string-to-string-fn","commit":"c7e2cea98","expect":"5xx","got":"5xx","matched":true,"query":"source=ppl_hegel | eval x = locate(1, k) | fields x","ts":1795666721}
+{"bug":"stats-then-count","commit":"c7e2cea98","expect":"5xx","got":"5xx","matched":true,"query":"source=ppl_hegel | stats count() as a | stats count() as c","ts":1795666721}
+{"bug":"stats-then-count","commit":"c7e2cea98","expect":"5xx","got":"5xx","matched":true,"query":"source=ppl_hegel | stats count() as a | eval z = 1 | stats count() as c","ts":1795666721}
+{"bug":"string-int-decimal-sarg","commit":"c7e2cea98","expect":"5xx","got":"5xx","matched":true,"query":"source=ppl_hegel | where k = 0.5 or k = 0","ts":1795666721}
+{"bug":"string-number-comparison","commit":"c7e2cea98","expect":"200","got":"200","matched":true,"query":"source=ppl_hegel | where i < k","ts":1795666721}
+{"bug":"substring-negative-length","commit":"c7e2cea98","expect":"5xx","got":"5xx","matched":true,"query":"source=ppl_hegel | eval x = substring(k, 1, -1) | fields x","ts":1795666721}
+{"bug":"timestamp-string-runtime","commit":"c7e2cea98","expect":"5xx","got":"5xx","matched":true,"query":"source=ppl_hegel | where ts > 'x'","ts":1795666721}
+{"bug":"boolean-string-comparison","commit":"c7e2cea98","expect":"200","got":"200","matched":true,"query":"source=ppl_hegel | where b < t","ts":1796062421}
+{"bug":"cast-bool-to-floating","commit":"c7e2cea98","expect":"5xx","got":"5xx","matched":true,"query":"source=ppl_hegel | eval x = cast(b as double) | fields x","ts":1796062421}
+{"bug":"eval-self-assign-rename","commit":"c7e2cea98","expect":"4xx","got":"4xx","matched":true,"query":"source=ppl_hegel | stats min(b) as x | eval x = x | fields x","ts":1796062421}
+{"bug":"implicit-string-to-double","commit":"c7e2cea98","expect":"200","got":"200","matched":true,"query":"source=ppl_hegel | eval x = (i + k) | fields x","ts":1796062421}
+{"bug":"implicit-string-to-double","commit":"c7e2cea98","expect":"200","got":"200","matched":true,"query":"source=ppl_hegel | stats sum(k) as x","ts":1796062422}
+{"bug":"logical-non-boolean","commit":"c7e2cea98","expect":"5xx","got":"5xx","matched":true,"query":"source=ppl_hegel | eval x = not i | fields x","ts":1796062422}
+{"bug":"logical-non-boolean","commit":"c7e2cea98","expect":"5xx","got":"5xx","matched":true,"query":"source=ppl_hegel | eval x = b and i | fields x","ts":1796062422}
+{"bug":"logical-non-boolean","commit":"c7e2cea98","expect":"5xx","got":"4xx","matched":false,"query":"source=ppl_hegel | where k","ts":1796062422}
+{"bug":"non-string-to-string-fn","commit":"c7e2cea98","expect":"5xx","got":"5xx","matched":true,"query":"source=ppl_hegel | eval x = concat(k, i) | fields x","ts":1796062422}
+{"bug":"non-string-to-string-fn","commit":"c7e2cea98","expect":"5xx","got":"5xx","matched":true,"query":"source=ppl_hegel | eval x = locate(1, k) | fields x","ts":1796062422}
+{"bug":"stats-then-count","commit":"c7e2cea98","expect":"5xx","got":"5xx","matched":true,"query":"source=ppl_hegel | stats count() as a | stats count() as c","ts":1796062422}
+{"bug":"stats-then-count","commit":"c7e2cea98","expect":"5xx","got":"5xx","matched":true,"query":"source=ppl_hegel | stats count() as a | eval z = 1 | stats count() as c","ts":1796062422}
+{"bug":"string-int-decimal-sarg","commit":"c7e2cea98","expect":"5xx","got":"5xx","matched":true,"query":"source=ppl_hegel | where k = 0.5 or k = 0","ts":1796062422}
+{"bug":"string-number-comparison","commit":"c7e2cea98","expect":"200","got":"200","matched":true,"query":"source=ppl_hegel | where i < k","ts":1796062422}
+{"bug":"substring-negative-length","commit":"c7e2cea98","expect":"5xx","got":"5xx","matched":true,"query":"source=ppl_hegel | eval x = substring(k, 1, -1) | fields x","ts":1796062422}
+{"bug":"timestamp-string-runtime","commit":"c7e2cea98","expect":"5xx","got":"5xx","matched":true,"query":"source=ppl_hegel | where ts > 'x'","ts":1796062422}
+{"bug":"boolean-string-comparison","commit":"c154e4064","expect":"200","got":"200","matched":true,"query":"source=ppl_hegel | where b < t","ts":1796063688}
+{"bug":"cast-bool-to-floating","commit":"c154e4064","expect":"5xx","got":"200","matched":false,"query":"source=ppl_hegel | eval x = cast(b as double) | fields x","ts":1796063688}
+{"bug":"eval-self-assign-rename","commit":"c154e4064","expect":"4xx","got":"4xx","matched":true,"query":"source=ppl_hegel | stats min(b) as x | eval x = x | fields x","ts":1796063688}
+{"bug":"implicit-string-to-double","commit":"c154e4064","expect":"200","got":"200","matched":true,"query":"source=ppl_hegel | eval x = (i + k) | fields x","ts":1796063688}
+{"bug":"implicit-string-to-double","commit":"c154e4064","expect":"200","got":"200","matched":true,"query":"source=ppl_hegel | stats sum(k) as x","ts":1796063688}
+{"bug":"logical-non-boolean","commit":"c154e4064","expect":"5xx","got":"5xx","matched":true,"query":"source=ppl_hegel | eval x = not i | fields x","ts":1796063688}
+{"bug":"logical-non-boolean","commit":"c154e4064","expect":"5xx","got":"5xx","matched":true,"query":"source=ppl_hegel | eval x = b and i | fields x","ts":1796063688}
+{"bug":"logical-non-boolean","commit":"c154e4064","expect":"5xx","got":"5xx","matched":true,"query":"source=ppl_hegel | where k","ts":1796063688}
+{"bug":"non-string-to-string-fn","commit":"c154e4064","expect":"5xx","got":"5xx","matched":true,"query":"source=ppl_hegel | eval x = concat(k, i) | fields x","ts":1796063688}
+{"bug":"non-string-to-string-fn","commit":"c154e4064","expect":"5xx","got":"5xx","matched":true,"query":"source=ppl_hegel | eval x = locate(1, k) | fields x","ts":1796063689}
+{"bug":"stats-then-count","commit":"c154e4064","expect":"5xx","got":"5xx","matched":true,"query":"source=ppl_hegel | stats count() as a | stats count() as c","ts":1796063689}
+{"bug":"stats-then-count","commit":"c154e4064","expect":"5xx","got":"5xx","matched":true,"query":"source=ppl_hegel | stats count() as a | eval z = 1 | stats count() as c","ts":1796063689}
+{"bug":"string-int-decimal-sarg","commit":"c154e4064","expect":"5xx","got":"5xx","matched":true,"query":"source=ppl_hegel | where k = 0.5 or k = 0","ts":1796063689}
+{"bug":"string-number-comparison","commit":"c154e4064","expect":"200","got":"200","matched":true,"query":"source=ppl_hegel | where i < k","ts":1796063689}
+{"bug":"substring-negative-length","commit":"c154e4064","expect":"5xx","got":"5xx","matched":true,"query":"source=ppl_hegel | eval x = substring(k, 1, -1) | fields x","ts":1796063689}
+{"bug":"timestamp-string-runtime","commit":"c154e4064","expect":"5xx","got":"5xx","matched":true,"query":"source=ppl_hegel | where ts > 'x'","ts":1796063689}
+{"bug":"boolean-string-comparison","commit":"c154e4064","expect":"200","got":"200","matched":true,"query":"source=ppl_hegel | where b < t","ts":1796063695}
+{"bug":"eval-self-assign-rename","commit":"c154e4064","expect":"4xx","got":"4xx","matched":true,"query":"source=ppl_hegel | stats min(b) as x | eval x = x | fields x","ts":1796063695}
+{"bug":"implicit-string-to-double","commit":"c154e4064","expect":"200","got":"200","matched":true,"query":"source=ppl_hegel | eval x = (i + k) | fields x","ts":1796063695}
+{"bug":"implicit-string-to-double","commit":"c154e4064","expect":"200","got":"200","matched":true,"query":"source=ppl_hegel | stats sum(k) as x","ts":1796063695}
+{"bug":"logical-non-boolean","commit":"c154e4064","expect":"5xx","got":"5xx","matched":true,"query":"source=ppl_hegel | eval x = not i | fields x","ts":1796063695}
+{"bug":"logical-non-boolean","commit":"c154e4064","expect":"5xx","got":"5xx","matched":true,"query":"source=ppl_hegel | eval x = b and i | fields x","ts":1796063695}
+{"bug":"logical-non-boolean","commit":"c154e4064","expect":"5xx","got":"5xx","matched":true,"query":"source=ppl_hegel | where k","ts":1796063695}
+{"bug":"non-string-to-string-fn","commit":"c154e4064","expect":"5xx","got":"5xx","matched":true,"query":"source=ppl_hegel | eval x = concat(k, i) | fields x","ts":1796063695}
+{"bug":"non-string-to-string-fn","commit":"c154e4064","expect":"5xx","got":"5xx","matched":true,"query":"source=ppl_hegel | eval x = locate(1, k) | fields x","ts":1796063695}
+{"bug":"stats-then-count","commit":"c154e4064","expect":"5xx","got":"5xx","matched":true,"query":"source=ppl_hegel | stats count() as a | stats count() as c","ts":1796063695}
+{"bug":"stats-then-count","commit":"c154e4064","expect":"5xx","got":"5xx","matched":true,"query":"source=ppl_hegel | stats count() as a | eval z = 1 | stats count() as c","ts":1796063695}
+{"bug":"string-int-decimal-sarg","commit":"c154e4064","expect":"5xx","got":"5xx","matched":true,"query":"source=ppl_hegel | where k = 0.5 or k = 0","ts":1796063695}
+{"bug":"string-number-comparison","commit":"c154e4064","expect":"200","got":"200","matched":true,"query":"source=ppl_hegel | where i < k","ts":1796063695}
+{"bug":"substring-negative-length","commit":"c154e4064","expect":"5xx","got":"5xx","matched":true,"query":"source=ppl_hegel | eval x = substring(k, 1, -1) | fields x","ts":1796063695}
+{"bug":"timestamp-string-runtime","commit":"c154e4064","expect":"5xx","got":"5xx","matched":true,"query":"source=ppl_hegel | where ts > 'x'","ts":1796063695}
+{"bug":"boolean-string-comparison","commit":"c154e4064","expect":"200","got":"200","matched":true,"query":"source=ppl_hegel | where b < t","ts":1796064344}
+{"bug":"eval-self-assign-rename","commit":"c154e4064","expect":"4xx","got":"4xx","matched":true,"query":"source=ppl_hegel | stats min(b) as x | eval x = x | fields x","ts":1796064344}
+{"bug":"logical-non-boolean","commit":"c154e4064","expect":"5xx","got":"5xx","matched":true,"query":"source=ppl_hegel | eval x = not i | fields x","ts":1796064344}
+{"bug":"logical-non-boolean","commit":"c154e4064","expect":"5xx","got":"5xx","matched":true,"query":"source=ppl_hegel | eval x = b and i | fields x","ts":1796064344}
+{"bug":"logical-non-boolean","commit":"c154e4064","expect":"5xx","got":"5xx","matched":true,"query":"source=ppl_hegel | where k","ts":1796064344}
+{"bug":"non-string-to-string-fn","commit":"c154e4064","expect":"5xx","got":"5xx","matched":true,"query":"source=ppl_hegel | eval x = concat(k, i) | fields x","ts":1796064344}
+{"bug":"non-string-to-string-fn","commit":"c154e4064","expect":"5xx","got":"5xx","matched":true,"query":"source=ppl_hegel | eval x = locate(1, k) | fields x","ts":1796064344}
+{"bug":"stats-then-count","commit":"c154e4064","expect":"5xx","got":"5xx","matched":true,"query":"source=ppl_hegel | stats count() as a | stats count() as c","ts":1796064344}
+{"bug":"stats-then-count","commit":"c154e4064","expect":"5xx","got":"5xx","matched":true,"query":"source=ppl_hegel | stats count() as a | eval z = 1 | stats count() as c","ts":1796064344}
+{"bug":"string-int-decimal-sarg","commit":"c154e4064","expect":"5xx","got":"5xx","matched":true,"query":"source=ppl_hegel | where k = 0.5 or k = 0","ts":1796064344}
+{"bug":"string-literal-fold-throws","commit":"c154e4064","expect":"4xx","got":"4xx","matched":true,"query":"source=ppl_hegel | eval x = floor('x') | fields x","ts":1796064344}
+{"bug":"string-literal-fold-throws","commit":"c154e4064","expect":"4xx","got":"4xx","matched":true,"query":"source=ppl_hegel | eval x = ceil('x') | fields x","ts":1796064344}
+{"bug":"substring-negative-length","commit":"c154e4064","expect":"5xx","got":"5xx","matched":true,"query":"source=ppl_hegel | eval x = substring(k, 1, -1) | fields x","ts":1796064344}
+{"bug":"timestamp-string-runtime","commit":"c154e4064","expect":"5xx","got":"5xx","matched":true,"query":"source=ppl_hegel | where ts > 'x'","ts":1796064344}
+{"bug":"dc-not-null-type-mismatch","commit":"c154e4064","expect":"5xx","got":"5xx","matched":true,"query":"source=ppl_hegel | stats count(l) as a | stats avg(a) as b, dc(a) as c by a","ts":1796064638}
+{"bug":"stats-duplicate-agg-alias","commit":"c154e4064","expect":"4xx","got":"4xx","matched":true,"query":"source=ppl_hegel | stats dc(l) as a1, dc(l) as a2 | stats max(a2) as m","ts":1796064638}
+{"bug":"cast-timestamp-to-number","commit":"c154e4064","expect":"200","got":"200","matched":true,"query":"source=ppl_hegel | eval x = cast(ts as long) | fields x","ts":1796064725}
+{"bug":"locate-zero-start","commit":"c154e4064","expect":"5xx","got":"5xx","matched":true,"query":"source=ppl_hegel | eval x = locate('a', k, 0) | fields x","ts":1796064725}
+{"bug":"stacked-stats-dc-planner","commit":"c154e4064","expect":"5xx","got":"5xx","matched":true,"query":"source=ppl_hegel | stats avg(i) as a1 by i | stats sum(i) as a2, dc(i) as a3 by i, a1 | stats dc(a2) as a5 by a3","ts":1796064726}
+{"bug":"cast-bool-nested-codegen","commit":"c154e4064","expect":"5xx","got":"5xx","matched":true,"query":"source=ppl_hegel | eval x = cast(cast(b as int) as long) | fields x","ts":1796065622}
+{"bug":"dc-not-null-type-mismatch","commit":"c154e4064","expect":"5xx","got":"5xx","matched":true,"query":"source=ppl_hegel | eval e = 20 | stats dc(e) as a, avg(l) as b by k","ts":1796065708}
+{"bug":"stats-then-count","commit":"c154e4064","expect":"5xx","got":"5xx","matched":true,"query":"source=ppl_hegel | where false | stats count() as c","ts":1796065708}
+{"bug":"boolean-string-comparison","commit":"c154e4064","expect":"200","got":"200","matched":true,"query":"source=ppl_hegel | where b < t","ts":1796065790}
+{"bug":"cast-bool-nested-codegen","commit":"c154e4064","expect":"5xx","got":"5xx","matched":true,"query":"source=ppl_hegel | eval x = cast(cast(b as int) as long) | fields x","ts":1796065790}
+{"bug":"cast-timestamp-to-number","commit":"c154e4064","expect":"200","got":"200","matched":true,"query":"source=ppl_hegel | eval x = cast(ts as long) | fields x","ts":1796065790}
+{"bug":"dc-not-null-type-mismatch","commit":"c154e4064","expect":"5xx","got":"5xx","matched":true,"query":"source=ppl_hegel | eval e = 20 | stats dc(e) as a, avg(l) as b by k","ts":1796065790}
+{"bug":"dc-not-null-type-mismatch","commit":"c154e4064","expect":"5xx","got":"5xx","matched":true,"query":"source=ppl_hegel | stats count(l) as a | stats avg(a) as b, dc(a) as c by a","ts":1796065790}
+{"bug":"eval-self-assign-rename","commit":"c154e4064","expect":"4xx","got":"4xx","matched":true,"query":"source=ppl_hegel | stats min(b) as x | eval x = x | fields x","ts":1796065790}
+{"bug":"locate-zero-start","commit":"c154e4064","expect":"5xx","got":"5xx","matched":true,"query":"source=ppl_hegel | eval x = locate('a', k, 0) | fields x","ts":1796065790}
+{"bug":"logical-non-boolean","commit":"c154e4064","expect":"5xx","got":"5xx","matched":true,"query":"source=ppl_hegel | eval x = not i | fields x","ts":1796065790}
+{"bug":"logical-non-boolean","commit":"c154e4064","expect":"5xx","got":"5xx","matched":true,"query":"source=ppl_hegel | eval x = b and i | fields x","ts":1796065790}
+{"bug":"logical-non-boolean","commit":"c154e4064","expect":"5xx","got":"5xx","matched":true,"query":"source=ppl_hegel | where k","ts":1796065790}
+{"bug":"non-string-to-string-fn","commit":"c154e4064","expect":"5xx","got":"5xx","matched":true,"query":"source=ppl_hegel | eval x = concat(k, i) | fields x","ts":1796065790}
+{"bug":"non-string-to-string-fn","commit":"c154e4064","expect":"5xx","got":"5xx","matched":true,"query":"source=ppl_hegel | eval x = locate(1, k) | fields x","ts":1796065790}
+{"bug":"stacked-stats-dc-planner","commit":"c154e4064","expect":"5xx","got":"5xx","matched":true,"query":"source=ppl_hegel | stats avg(i) as a1 by i | stats sum(i) as a2, dc(i) as a3 by i, a1 | stats dc(a2) as a5 by a3","ts":1796065790}
+{"bug":"stats-duplicate-agg-alias","commit":"c154e4064","expect":"4xx","got":"4xx","matched":true,"query":"source=ppl_hegel | stats dc(l) as a1, dc(l) as a2 | stats max(a2) as m","ts":1796065790}
+{"bug":"stats-then-count","commit":"c154e4064","expect":"5xx","got":"5xx","matched":true,"query":"source=ppl_hegel | stats count() as a | stats count() as c","ts":1796065790}
+{"bug":"stats-then-count","commit":"c154e4064","expect":"5xx","got":"5xx","matched":true,"query":"source=ppl_hegel | stats count() as a | eval z = 1 | stats count() as c","ts":1796065790}
+{"bug":"stats-then-count","commit":"c154e4064","expect":"5xx","got":"5xx","matched":true,"query":"source=ppl_hegel | where false | stats count() as c","ts":1796065790}
+{"bug":"string-int-decimal-sarg","commit":"c154e4064","expect":"5xx","got":"5xx","matched":true,"query":"source=ppl_hegel | where k = 0.5 or k = 0","ts":1796065790}
+{"bug":"string-literal-fold-throws","commit":"c154e4064","expect":"4xx","got":"4xx","matched":true,"query":"source=ppl_hegel | eval x = floor('x') | fields x","ts":1796065790}
+{"bug":"string-literal-fold-throws","commit":"c154e4064","expect":"4xx","got":"4xx","matched":true,"query":"source=ppl_hegel | eval x = ceil('x') | fields x","ts":1796065790}
+{"bug":"substring-negative-length","commit":"c154e4064","expect":"5xx","got":"5xx","matched":true,"query":"source=ppl_hegel | eval x = substring(k, 1, -1) | fields x","ts":1796065790}
+{"bug":"timestamp-string-runtime","commit":"c154e4064","expect":"5xx","got":"5xx","matched":true,"query":"source=ppl_hegel | where ts > 'x'","ts":1796065790}
+{"bug":"string-literal-fold-throws","commit":"c154e4064","expect":"4xx","got":"4xx","matched":true,"query":"source=ppl_hegel | eval x = ceil(abs('x')) | fields x","ts":1796076556}
+{"bug":"sort-text-with-computed-key","commit":"c154e4064","expect":"4xx","got":"4xx","matched":true,"query":"source=ppl_hegel | eval e2 = abs(i) | sort t, e2","ts":1796076646}
+{"bug":"sort-text-with-computed-key","commit":"c154e4064","expect":"4xx","got":"4xx","matched":true,"query":"source=ppl_hegel | eval e2 = floor(d) | sort t, e2 | fields t","ts":1796076646}
+{"bug":"avg-bigint-empty-input-npe","commit":"c154e4064","expect":"5xx","got":"5xx","matched":true,"query":"source=ppl_hegel | stats count() as c by t | where c > 100 | stats avg(c) as a","ts":1796086295}
+{"bug":"dc-not-null-type-mismatch","commit":"c154e4064","expect":"5xx","got":"5xx","matched":true,"query":"source=ppl_hegel | stats count() as c by k | stats dc(c) as a, avg(c) as b by c, k","ts":1796086296}
+{"bug":"eval-alias-lost-single-column-project","commit":"c154e4064","expect":"4xx","got":"4xx","matched":true,"query":"source=ppl_hegel | fields i | where i > 0 | eval e1 = i | fields e1 | dedup e1","ts":1796086296}
+{"bug":"limit-offset-exceeds-prior-limit","commit":"c154e4064","expect":"5xx","got":"5xx","matched":true,"query":"source=ppl_hegel | head 1 | head 6 from 2","ts":1796086296}
+{"bug":"limit-offset-exceeds-prior-limit","commit":"c154e4064","expect":"5xx","got":"5xx","matched":true,"query":"source=ppl_hegel | head 1 from 3 | fields k, i | head 1 from 2","ts":1796086296}
+{"bug":"rename-after-dedup-dropped","commit":"c154e4064","expect":"200","got":"200","matched":true,"query":"source=ppl_hegel | fields k, i | dedup k | rename i as r","ts":1796086296}
+{"bug":"rename-after-dedup-dropped","commit":"c154e4064","expect":"200","got":"200","matched":true,"query":"source=ppl_hegel | stats count() as c by k | dedup k | rename c as r","ts":1796086296}
+{"bug":"sort-text-dedup-pushdown","commit":"c154e4064","expect":"4xx","got":"4xx","matched":true,"query":"source=ppl_hegel | sort t | dedup k","ts":1796086296}
+{"bug":"string-int-decimal-sarg","commit":"c154e4064","expect":"5xx","got":"5xx","matched":true,"query":"source=ppl_hegel | where (('42' > d) and (d <= 16.5)) and (d = 2.5)","ts":1796086296}
+{"bug":"avg-bigint-empty-input-npe","commit":"a1263a92f","expect":"5xx","got":"5xx","matched":true,"query":"source=ppl_hegel | stats count() as c by t | where c > 100 | stats avg(c) as a","ts":1796148414}
+{"bug":"boolean-string-comparison","commit":"a1263a92f","expect":"200","got":"200","matched":true,"query":"source=ppl_hegel | where b < t","ts":1796148414}
+{"bug":"cast-bool-nested-codegen","commit":"a1263a92f","expect":"5xx","got":"5xx","matched":true,"query":"source=ppl_hegel | eval x = cast(cast(b as int) as long) | fields x","ts":1796148414}
+{"bug":"cast-timestamp-to-number","commit":"a1263a92f","expect":"200","got":"200","matched":true,"query":"source=ppl_hegel | eval x = cast(ts as long) | fields x","ts":1796148414}
+{"bug":"dc-not-null-type-mismatch","commit":"a1263a92f","expect":"5xx","got":"5xx","matched":true,"query":"source=ppl_hegel | eval e = 20 | stats dc(e) as a, avg(l) as b by k","ts":1796148414}
+{"bug":"dc-not-null-type-mismatch","commit":"a1263a92f","expect":"5xx","got":"5xx","matched":true,"query":"source=ppl_hegel | stats count(l) as a | stats avg(a) as b, dc(a) as c by a","ts":1796148414}
+{"bug":"dc-not-null-type-mismatch","commit":"a1263a92f","expect":"5xx","got":"5xx","matched":true,"query":"source=ppl_hegel | stats count() as c by k | stats dc(c) as a, avg(c) as b by c, k","ts":1796148414}
+{"bug":"eval-alias-lost-single-column-project","commit":"a1263a92f","expect":"4xx","got":"4xx","matched":true,"query":"source=ppl_hegel | fields i | where i > 0 | eval e1 = i | fields e1 | dedup e1","ts":1796148414}
+{"bug":"eval-self-assign-rename","commit":"a1263a92f","expect":"4xx","got":"4xx","matched":true,"query":"source=ppl_hegel | stats min(b) as x | eval x = x | fields x","ts":1796148414}
+{"bug":"limit-offset-exceeds-prior-limit","commit":"a1263a92f","expect":"5xx","got":"5xx","matched":true,"query":"source=ppl_hegel | head 1 | head 6 from 2","ts":1796148414}
+{"bug":"limit-offset-exceeds-prior-limit","commit":"a1263a92f","expect":"5xx","got":"5xx","matched":true,"query":"source=ppl_hegel | head 1 from 3 | fields k, i | head 1 from 2","ts":1796148414}
+{"bug":"locate-zero-start","commit":"a1263a92f","expect":"5xx","got":"5xx","matched":true,"query":"source=ppl_hegel | eval x = locate('a', k, 0) | fields x","ts":1796148414}
+{"bug":"logical-non-boolean","commit":"a1263a92f","expect":"5xx","got":"5xx","matched":true,"query":"source=ppl_hegel | eval x = not i | fields x","ts":1796148414}
+{"bug":"logical-non-boolean","commit":"a1263a92f","expect":"5xx","got":"5xx","matched":true,"query":"source=ppl_hegel | eval x = b and i | fields x","ts":1796148414}
+{"bug":"logical-non-boolean","commit":"a1263a92f","expect":"5xx","got":"5xx","matched":true,"query":"source=ppl_hegel | where k","ts":1796148414}
+{"bug":"non-string-to-string-fn","commit":"a1263a92f","expect":"5xx","got":"5xx","matched":true,"query":"source=ppl_hegel | eval x = concat(k, i) | fields x","ts":1796148414}
+{"bug":"non-string-to-string-fn","commit":"a1263a92f","expect":"5xx","got":"5xx","matched":true,"query":"source=ppl_hegel | eval x = locate(1, k) | fields x","ts":1796148414}
+{"bug":"rename-after-dedup-dropped","commit":"a1263a92f","expect":"200","got":"200","matched":true,"query":"source=ppl_hegel | fields k, i | dedup k | rename i as r","ts":1796148414}
+{"bug":"rename-after-dedup-dropped","commit":"a1263a92f","expect":"200","got":"200","matched":true,"query":"source=ppl_hegel | stats count() as c by k | dedup k | rename c as r","ts":1796148414}
+{"bug":"sort-text-dedup-pushdown","commit":"a1263a92f","expect":"4xx","got":"4xx","matched":true,"query":"source=ppl_hegel | sort t | dedup k","ts":1796148414}
+{"bug":"sort-text-with-computed-key","commit":"a1263a92f","expect":"4xx","got":"4xx","matched":true,"query":"source=ppl_hegel | eval e2 = abs(i) | sort t, e2","ts":1796148414}
+{"bug":"sort-text-with-computed-key","commit":"a1263a92f","expect":"4xx","got":"4xx","matched":true,"query":"source=ppl_hegel | eval e2 = floor(d) | sort t, e2 | fields t","ts":1796148414}
+{"bug":"stacked-stats-dc-planner","commit":"a1263a92f","expect":"5xx","got":"5xx","matched":true,"query":"source=ppl_hegel | stats avg(i) as a1 by i | stats sum(i) as a2, dc(i) as a3 by i, a1 | stats dc(a2) as a5 by a3","ts":1796148414}
+{"bug":"stats-duplicate-agg-alias","commit":"a1263a92f","expect":"4xx","got":"4xx","matched":true,"query":"source=ppl_hegel | stats dc(l) as a1, dc(l) as a2 | stats max(a2) as m","ts":1796148414}
+{"bug":"stats-then-count","commit":"a1263a92f","expect":"5xx","got":"5xx","matched":true,"query":"source=ppl_hegel | stats count() as a | stats count() as c","ts":1796148414}
+{"bug":"stats-then-count","commit":"a1263a92f","expect":"5xx","got":"5xx","matched":true,"query":"source=ppl_hegel | stats count() as a | eval z = 1 | stats count() as c","ts":1796148414}
+{"bug":"stats-then-count","commit":"a1263a92f","expect":"5xx","got":"5xx","matched":true,"query":"source=ppl_hegel | where false | stats count() as c","ts":1796148414}
+{"bug":"string-int-decimal-sarg","commit":"a1263a92f","expect":"5xx","got":"5xx","matched":true,"query":"source=ppl_hegel | where k = 0.5 or k = 0","ts":1796148414}
+{"bug":"string-int-decimal-sarg","commit":"a1263a92f","expect":"5xx","got":"5xx","matched":true,"query":"source=ppl_hegel | where (('42' > d) and (d <= 16.5)) and (d = 2.5)","ts":1796148414}
+{"bug":"string-literal-fold-throws","commit":"a1263a92f","expect":"4xx","got":"4xx","matched":true,"query":"source=ppl_hegel | eval x = floor('x') | fields x","ts":1796148414}
+{"bug":"string-literal-fold-throws","commit":"a1263a92f","expect":"4xx","got":"4xx","matched":true,"query":"source=ppl_hegel | eval x = ceil('x') | fields x","ts":1796148414}
+{"bug":"string-literal-fold-throws","commit":"a1263a92f","expect":"4xx","got":"4xx","matched":true,"query":"source=ppl_hegel | eval x = ceil(abs('x')) | fields x","ts":1796148414}
+{"bug":"substring-negative-length","commit":"a1263a92f","expect":"5xx","got":"5xx","matched":true,"query":"source=ppl_hegel | eval x = substring(k, 1, -1) | fields x","ts":1796148414}
+{"bug":"timestamp-string-runtime","commit":"a1263a92f","expect":"5xx","got":"5xx","matched":true,"query":"source=ppl_hegel | where ts > 'x'","ts":1796148414}
+{"bug":"avg-bigint-empty-input-npe","commit":"354283109","expect":"5xx","got":"5xx","matched":true,"query":"source=ppl_hegel | stats count() as c by t | where c > 100 | stats avg(c) as a","ts":1796149362}
+{"bug":"boolean-string-comparison","commit":"354283109","expect":"200","got":"200","matched":true,"query":"source=ppl_hegel | where b < t","ts":1796149362}
+{"bug":"cast-bool-nested-codegen","commit":"354283109","expect":"5xx","got":"5xx","matched":true,"query":"source=ppl_hegel | eval x = cast(cast(b as int) as long) | fields x","ts":1796149362}
+{"bug":"cast-timestamp-to-number","commit":"354283109","expect":"200","got":"200","matched":true,"query":"source=ppl_hegel | eval x = cast(ts as long) | fields x","ts":1796149362}
+{"bug":"dc-not-null-type-mismatch","commit":"354283109","expect":"5xx","got":"5xx","matched":true,"query":"source=ppl_hegel | eval e = 20 | stats dc(e) as a, avg(l) as b by k","ts":1796149362}
+{"bug":"dc-not-null-type-mismatch","commit":"354283109","expect":"5xx","got":"5xx","matched":true,"query":"source=ppl_hegel | stats count(l) as a | stats avg(a) as b, dc(a) as c by a","ts":1796149362}
+{"bug":"dc-not-null-type-mismatch","commit":"354283109","expect":"5xx","got":"5xx","matched":true,"query":"source=ppl_hegel | stats count() as c by k | stats dc(c) as a, avg(c) as b by c, k","ts":1796149362}
+{"bug":"eval-alias-lost-single-column-project","commit":"354283109","expect":"4xx","got":"4xx","matched":true,"query":"source=ppl_hegel | fields i | where i > 0 | eval e1 = i | fields e1 | dedup e1","ts":1796149362}
+{"bug":"eval-self-assign-rename","commit":"354283109","expect":"4xx","got":"4xx","matched":true,"query":"source=ppl_hegel | stats min(b) as x | eval x = x | fields x","ts":1796149362}
+{"bug":"limit-offset-exceeds-prior-limit","commit":"354283109","expect":"5xx","got":"200","matched":false,"query":"source=ppl_hegel | head 1 | head 6 from 2","ts":1796149362}
+{"bug":"limit-offset-exceeds-prior-limit","commit":"354283109","expect":"5xx","got":"200","matched":false,"query":"source=ppl_hegel | head 1 from 3 | fields k, i | head 1 from 2","ts":1796149362}
+{"bug":"locate-zero-start","commit":"354283109","expect":"5xx","got":"5xx","matched":true,"query":"source=ppl_hegel | eval x = locate('a', k, 0) | fields x","ts":1796149363}
+{"bug":"logical-non-boolean","commit":"354283109","expect":"5xx","got":"5xx","matched":true,"query":"source=ppl_hegel | eval x = not i | fields x","ts":1796149363}
+{"bug":"logical-non-boolean","commit":"354283109","expect":"5xx","got":"5xx","matched":true,"query":"source=ppl_hegel | eval x = b and i | fields x","ts":1796149363}
+{"bug":"logical-non-boolean","commit":"354283109","expect":"5xx","got":"5xx","matched":true,"query":"source=ppl_hegel | where k","ts":1796149363}
+{"bug":"non-string-to-string-fn","commit":"354283109","expect":"5xx","got":"5xx","matched":true,"query":"source=ppl_hegel | eval x = concat(k, i) | fields x","ts":1796149363}
+{"bug":"non-string-to-string-fn","commit":"354283109","expect":"5xx","got":"5xx","matched":true,"query":"source=ppl_hegel | eval x = locate(1, k) | fields x","ts":1796149363}
+{"bug":"rename-after-dedup-dropped","commit":"354283109","expect":"200","got":"200","matched":true,"query":"source=ppl_hegel | fields k, i | dedup k | rename i as r","ts":1796149363}
+{"bug":"rename-after-dedup-dropped","commit":"354283109","expect":"200","got":"200","matched":true,"query":"source=ppl_hegel | stats count() as c by k | dedup k | rename c as r","ts":1796149363}
+{"bug":"sort-text-dedup-pushdown","commit":"354283109","expect":"4xx","got":"4xx","matched":true,"query":"source=ppl_hegel | sort t | dedup k","ts":1796149363}
+{"bug":"sort-text-with-computed-key","commit":"354283109","expect":"4xx","got":"4xx","matched":true,"query":"source=ppl_hegel | eval e2 = abs(i) | sort t, e2","ts":1796149363}
+{"bug":"sort-text-with-computed-key","commit":"354283109","expect":"4xx","got":"4xx","matched":true,"query":"source=ppl_hegel | eval e2 = floor(d) | sort t, e2 | fields t","ts":1796149363}
+{"bug":"stacked-stats-dc-planner","commit":"354283109","expect":"5xx","got":"5xx","matched":true,"query":"source=ppl_hegel | stats avg(i) as a1 by i | stats sum(i) as a2, dc(i) as a3 by i, a1 | stats dc(a2) as a5 by a3","ts":1796149363}
+{"bug":"stats-duplicate-agg-alias","commit":"354283109","expect":"4xx","got":"4xx","matched":true,"query":"source=ppl_hegel | stats dc(l) as a1, dc(l) as a2 | stats max(a2) as m","ts":1796149363}
+{"bug":"stats-then-count","commit":"354283109","expect":"5xx","got":"5xx","matched":true,"query":"source=ppl_hegel | stats count() as a | stats count() as c","ts":1796149363}
+{"bug":"stats-then-count","commit":"354283109","expect":"5xx","got":"5xx","matched":true,"query":"source=ppl_hegel | stats count() as a | eval z = 1 | stats count() as c","ts":1796149363}
+{"bug":"stats-then-count","commit":"354283109","expect":"5xx","got":"5xx","matched":true,"query":"source=ppl_hegel | where false | stats count() as c","ts":1796149363}
+{"bug":"string-int-decimal-sarg","commit":"354283109","expect":"5xx","got":"5xx","matched":true,"query":"source=ppl_hegel | where k = 0.5 or k = 0","ts":1796149363}
+{"bug":"string-int-decimal-sarg","commit":"354283109","expect":"5xx","got":"5xx","matched":true,"query":"source=ppl_hegel | where (('42' > d) and (d <= 16.5)) and (d = 2.5)","ts":1796149363}
+{"bug":"string-literal-fold-throws","commit":"354283109","expect":"4xx","got":"4xx","matched":true,"query":"source=ppl_hegel | eval x = floor('x') | fields x","ts":1796149363}
+{"bug":"string-literal-fold-throws","commit":"354283109","expect":"4xx","got":"4xx","matched":true,"query":"source=ppl_hegel | eval x = ceil('x') | fields x","ts":1796149363}
+{"bug":"string-literal-fold-throws","commit":"354283109","expect":"4xx","got":"4xx","matched":true,"query":"source=ppl_hegel | eval x = ceil(abs('x')) | fields x","ts":1796149363}
+{"bug":"substring-negative-length","commit":"354283109","expect":"5xx","got":"5xx","matched":true,"query":"source=ppl_hegel | eval x = substring(k, 1, -1) | fields x","ts":1796149363}
+{"bug":"timestamp-string-runtime","commit":"354283109","expect":"5xx","got":"5xx","matched":true,"query":"source=ppl_hegel | where ts > 'x'","ts":1796149363}

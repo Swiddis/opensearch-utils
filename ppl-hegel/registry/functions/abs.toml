@@ -1,0 +1,10 @@
+[[sig]]
+args = ["numeric"]
+returns = "arg0"
+[[sig]]
+args = ["string"]
+returns = "double"
+[[sig.check]]
+arg = 0
+requires = "numeric-string"
+on_invalid = "null-row"

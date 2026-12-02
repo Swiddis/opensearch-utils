@@ -1,0 +1,14 @@
+title = "sort on a text field followed by dedup: 400 (the pushed sort hits the text field)"
+family = "text-keyword"
+kind = "wrong-rejection"
+notes = """
+`sort t | dedup k` fails with 400 `Failed to fetch data from the index ... Text fields are not \
+optimised for sorting` (SearchPhaseExecutionException from the shard); with pushdown off it returns \
+rows, and `sort t | head 2` alone works. So DedupPushdownRule (top_hits / composite with the sort \
+carried into it) pushes the sort on the analyzed text field instead of its .keyword sub-field. \
+Also `sort -t, -ts | dedup t, ts` and `sort t, -ts | dedup 1 kn, d | top t, d by i`. `sort ts | dedup t` \
+is fine. Sibling of sort-text-with-computed-key. Repro-only: the spec's Schema has PPL types, not \
+mapping types, so it can't tell text from keyword."""
+
+[[repro]]
+query = "source=ppl_hegel | sort t | dedup k"

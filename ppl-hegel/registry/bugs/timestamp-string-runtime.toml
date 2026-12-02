@@ -1,0 +1,8 @@
+title = "Unparseable timestamp string in a comparison returns 500 (400 only in a plain eval)"
+family = "client-error-as-500"
+kind = "server-error"
+gh = [5988]
+notes = "400 in `eval` directly over the scan; 500 in `where`, and in `eval` after a stats (`ts = concat(...)`). Sites use bug_when = any."
+
+[[repro]]
+query = "source=ppl_hegel | where ts > 'x'"

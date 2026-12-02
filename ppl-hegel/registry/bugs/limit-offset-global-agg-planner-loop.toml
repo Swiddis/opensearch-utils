@@ -1,0 +1,25 @@
+title = "head with an offset after a global stats: the planner loops (avg) or plans for seconds (sum, max, dc)"
+family = "planner-invariants"
+kind = "server-error"
+notes = """
+DO NOT add the looping queries as repros (each run leaves a sql-worker spinning on a Volcano loop \
+until the node's 5-minute timeout; the harness restarts the node after one). \
+`stats avg(l) as a1 | head 1 from 1` never finishes planning (hot thread: \
+VolcanoPlanner.findBestExp -> IterativeRuleDriver.drive -> ConverterRule.onMatch -> \
+AbstractCalciteIndexScan.explainTerms/digest hashing). Also `stats avg(l) as a1, count() as c | head \
+4 from 1`, `... | sort a1`, `stats avg(l) as a | eval x = a + 1 | head 1 from 1`. A global (no `by`) \
+stats only; `stats avg(l) by k | head 4 from 1`, `head 4 from 0` and `stats count() | head 4 from 1` are \
+fine. Other global aggregates terminate but plan slowly: `stats sum(i) as s | head 1 from 1` takes \
+about 7 s, `stats max(i) as s | head 1 from 2` about 2 s, `dc`/`min` about 8 s (200, zero rows). \
+Everything is fast with `plugins.calcite.pushdown.enabled=false`. \
+Suspected cause (read from source, not patched): LimitIndexScanRule -> \
+CalciteLogicalIndexScan.pushDownLimit, aggregate-pushed branch. With offset > 0 it returns \
+`sort.copy(newScan)`, a LogicalSort with its offset kept on top of a scan that now carries one more \
+LIMIT in its PushDownContext. That sort matches LimitIndexScanRule again, `canUpdate` stays true for \
+a global aggregate (`canPushDownLimitIntoBucketSize`), and each pass appends another LIMIT, so the \
+scan digest never repeats. Unlike the non-aggregate branch, this branch has no \
+`containsDigestOnTop` guard. avg needs a project above the aggregate (sum/count division), which \
+adds ProjectIndexScanRule and AggregateIndexScanRule to the churn and probably turns the slow case \
+into a loop. No repro; found by survey seed 55 (`... | head 4 from 1 | where true | dedup 1 a1` after \
+a global avg). \
+Fixed in sql@a1263a92f (same-limit-on-top guard now covers the aggregate branch); `avg(l) | head 1 from 1` plans in under 2 s."""

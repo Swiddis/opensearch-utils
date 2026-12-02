@@ -1,0 +1,18 @@
+template = "cast({0} as long)"
+[[sig]]
+args = ["numeric"]
+returns = "bigint"
+[[sig]]
+args = ["boolean"]
+returns = "bigint"
+[[sig]]
+args = ["string"]
+returns = "bigint"
+[[sig.check]]
+arg = 0
+requires = "numeric-string"
+on_invalid = "null-row"
+[[sig]]
+args = ["timestamp"]
+returns = "bigint"
+bug = "cast-timestamp-to-number"

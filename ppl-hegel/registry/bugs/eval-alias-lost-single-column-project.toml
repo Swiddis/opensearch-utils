@@ -1,0 +1,16 @@
+title = "eval alias of the only column, then fields: the alias name is lost (and later commands can't see it)"
+family = "planner-invariants"
+kind = "wrong-result"
+notes = """
+`fields i | sort i | eval e1 = i | fields e1` answers with a column named `i` instead of `e1`; \
+`fields i | where i > 0 | eval e1 = i | fields e1 | dedup e1` then fails with 400 `Field [e1] not \
+found`. Needs a single-column `fields` first and a sort or where between it and the eval; two \
+columns (`fields i, k`) or no `fields` are fine. Identical with pushdown off. Also seen as \
+`stats avg(t) as a1 | where false | head 8 from 3 | eval e2 = a1 | fields e2` (answers a1). Probably \
+the same project merge/trim as eval-self-assign-rename (CalciteRelNodeVisitor.projectPlusOverriding \
+or the field trimmer). The repro uses the 400 follow-up because the bare query returns 200 with a \
+wrong name either way. Repro-only: the spec has no model of which projects get merged."""
+
+[[repro]]
+query = "source=ppl_hegel | fields i | where i > 0 | eval e1 = i | fields e1 | dedup e1"
+expect = "4xx"

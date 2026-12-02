@@ -1,0 +1,11 @@
+title = "Comparing a boolean to a string is accepted"
+family = "coercion"
+kind = "lenient"
+notes = """
+The spec rejects these: implicit conversion is only documented for string<->numeric \
+(conversion.md), and there are no string truthiness semantics (`if(s, ...)` is already a 400; \
+use `isempty`/`isnotnull`). Nested comparisons over these can 500 with ClassCastException \
+(BigDecimal -> Boolean)."""
+
+[[repro]]
+query = "source=ppl_hegel | where b < t"
