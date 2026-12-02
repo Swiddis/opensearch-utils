@@ -3,6 +3,18 @@
 from typing import Dict, Any, Optional, Tuple
 from opensearchpy import OpenSearch
 
+
+apply_to_all = False
+
+
+def _ask_recreate() -> str:
+    # ponytail: no TTY (e.g. under process-compose) -> keep the existing index
+    try:
+        return input("Delete and recreate? (y/n/a): ")
+    except EOFError:
+        print("(non-interactive, keeping existing index)")
+        return "n"
+
 overwrite_all = False
 
 
@@ -66,7 +78,7 @@ def create_fact_index(client: OpenSearch, index_name: str):
 
     if client.indices.exists(index=index_name):
         print(f"Index '{index_name}' already exists")
-        response = input("Delete and recreate? (y/n/a): ")
+        response = _ask_recreate()
         if response.lower() in ('y', 'a'):
             if response.lower() == 'a':
                 global apply_to_all
@@ -227,7 +239,7 @@ def create_dimension_indices(client: OpenSearch, index_prefix: str = ""):
             print(f"Index '{index_name}' already exists")
 
             if not apply_to_all:
-                response = input("Delete and recreate? (y/n/a): ")
+                response = _ask_recreate()
                 if response.lower() == 'a':
                     apply_to_all = True
                     should_recreate = True

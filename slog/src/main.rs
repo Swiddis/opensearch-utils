@@ -20,8 +20,17 @@ use zstd::Decoder as ZstdDecoder;
 static GLOBAL: MiMalloc = MiMalloc;
 
 const CHAN_CAPACITY: usize = 8192;
+const MAX_FIELD_BYTES: usize = 10 * 1024 * 1024; // 10MB
 
 type LogReceiver = std::sync::mpsc::IntoIter<String>;
+
+fn truncate(s: &str) -> String {
+    if s.len() <= MAX_FIELD_BYTES {
+        s.to_string()
+    } else {
+        format!("{}... [truncated {} bytes]", &s[..MAX_FIELD_BYTES], s.len() - MAX_FIELD_BYTES)
+    }
+}
 
 #[derive(Parser)]
 #[command(about = "OpenSearch log parser and viewer")]
@@ -131,7 +140,7 @@ impl LogParser {
             severity: caps.name("severity")?.as_str().trim().to_string(),
             class: caps.name("class")?.as_str().trim().to_string(),
             node_id: caps.name("node_id")?.as_str().trim().to_string(),
-            body: body.to_string(),
+            body: truncate(body),
             request_method: Some(caps.name("request_method")?.as_str().to_string()),
             request_url: Some(caps.name("request_url")?.as_str().to_string()),
             request_parameters,
@@ -174,7 +183,7 @@ impl LogParser {
             severity: caps.name("severity")?.as_str().trim().to_string(),
             class: caps.name("class")?.as_str().trim().to_string(),
             node_id: caps.name("node_id")?.as_str().trim().to_string(),
-            body: body.to_string(),
+            body: truncate(body),
             request_method: None,
             request_url: None,
             request_parameters: None,
@@ -205,7 +214,7 @@ impl LogParser {
             severity: caps.name("severity")?.as_str().trim().to_string(),
             class: caps.name("class")?.as_str().trim().to_string(),
             node_id: caps.name("node_id")?.as_str().trim().to_string(),
-            body: body.to_string(),
+            body: truncate(body),
             request_method: None,
             request_url: None,
             request_parameters: None,
@@ -244,7 +253,7 @@ impl LogParser {
         let exception_trace = if trace_lines.is_empty() {
             None
         } else {
-            Some(trace_lines.join("\n"))
+            Some(truncate(&trace_lines.join("\n")))
         };
 
         (exception_type, exception_message, exception_trace)
